@@ -3,9 +3,6 @@
 把家里路由器变成 Tailscale 出口节点：外地/国外机器加入同一 tailnet 后，
 流量经家里宽带出去，拿到家里宽带的国内出口 IP。
 
-> 本仓库从 [RuiNyanBot](https://github.com/KudouShinnyan/RuiNyanBot) 拆出独立维护，
-> 不用 Bot 也能单独用。Gitee 镜像：https://gitee.com/KudouShinnyan/router-tailscale
-
 **什么时候需要**：程序/机器跑在国外、出口 IP 被国内服务（如微信协议端）
 拒绝时才走这条路。机器在国内能直连的不用折腾。没有路由器当出口、
 想先试免费隧道的，看 [RuiNyanBot 的 wechat-exit 说明](https://github.com/KudouShinnyan/RuiNyanBot/blob/main/tools/wechat-exit/README.md)
@@ -19,17 +16,17 @@
 - **实测例子：小米 AX3000T（RD03）原厂固件**，保留米家、不刷 OpenWrt，
   以下流程在这台上实测跑通；文中具体数字（/data 剩余、256MB 内存、
   橙灯转蓝等）是这台的实测值，其他设备按自身情况调整。
-- 只有精简二合一单文件 `tailscale-small`（约 4.3MB）：官方源码 v1.106.6
+- 只有精简二合一单文件 `tailscale-small`（约 4.3MB）：官方源码
   用 `ts_include_cli` 合并命令与守护进程，`ts_omit_*` 裁掉用不上的功能
   （只留出口节点、用户态网络、NAT 穿透、DNS 等必需项），
-  `-trimpath -ldflags="-s -w"` 后 UPX `--best --lzma`。同一文件按文件名
-  切换：软链接叫 `tailscale` 是命令、其他名字是守护进程。裁剪版只做
-  出口节点：SSH、Serve/Funnel、Taildrop、TUN/OS 路由等都没有。
-  二进制放本仓库 Release（tag `router-tailscale-v1.106.6`），
-  不进仓库本体。sha256：
-  `8fdcdd6602bacfb0fe40fb62a81eb7903e94c6d84489487988b11915ec7cd96b`
-  （4,320,800 字节；脚本默认校验，`/data` 里旧版 sha 对不上会自动
-  重新下载覆盖，换版本改 `SMALL_SHA256`）。保留 SOCKS5
+  `-trimpath -ldflags="-s -w"` 后 UPX `--best --lzma`（见 `build.sh`）。
+  同一文件按文件名切换：软链接叫 `tailscale` 是命令、其他名字是守护进程。
+  裁剪版只做出口节点：SSH、Serve/Funnel、Taildrop、TUN/OS 路由等都没有。
+  GitHub Actions 每天查官方最新版，比已发布的新就自动编译发 Release
+  （tag `router-tailscale-v<官方版本>`，附 `tailscale-small.sha256`），
+  二进制不进仓库本体。脚本默认拉 latest 并用附带 sha256 校验，
+  `/data` 里旧版 sha 对不上会自动重新下载覆盖；
+  `RELEASE_TAG` 环境变量可锁定版本。保留 SOCKS5
   （`outboundproxy` 没裁）：脚本探测 `--help` 有 `socks5-server`
   就带 `--socks5-server=0.0.0.0:1055` 启动，使用方连路由器
   tailnet IP:1055 经家里宽带出去；`SOCKS5_ADDR` 环境变量可改
@@ -85,8 +82,9 @@ curl -L -o /data/tailscale-start.sh https://raw.githubusercontent.com/KudouShinn
 
 脚本下载 `tailscale-small` 时先直连 GitHub，不通逐个换镜像
 （mirror.ghproxy.com、gh-proxy.com、ghfast.top、ghproxy.net），
-校验体积、sha256、可执行性，不过换下一个源。镜像列表 `MIRRORS`、
-版本 `RELEASE_TAG` 可环境变量覆盖。
+校验体积、sha256（拉 Release 附带的 `tailscale-small.sha256`）、
+可执行性，不过换下一个源。镜像列表 `MIRRORS` 可环境变量覆盖；
+默认拉 latest，`RELEASE_TAG=router-tailscale-v1.106.6` 可锁定版本。
 
 ### 3. 两次授权（两个不同链接，都只在第一次）
 

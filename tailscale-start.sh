@@ -51,12 +51,19 @@ esac
 STATE_DIR="/data/tailscale"
 SOCKET="/tmp/tailscaled.sock"
 LOG="/tmp/tailscale-start.log"
-RELEASE_TAG="${RELEASE_TAG:-router-tailscale-v1.106.6}"
-GH_URL="https://github.com/KudouShinnyan/router-tailscale/releases/download/$RELEASE_TAG"
+# 默认拉 latest（Actions 跟随官方新版自动发 Release）；RELEASE_TAG 可锁定版本，
+# 如 RELEASE_TAG=router-tailscale-v1.106.6
+if [ -n "${RELEASE_TAG:-}" ]; then
+    GH_URL="https://github.com/KudouShinnyan/router-tailscale/releases/download/$RELEASE_TAG"
+else
+    GH_URL="https://github.com/KudouShinnyan/router-tailscale/releases/latest/download"
+fi
 # 下载源逐个尝试：直连 GitHub 不通就换镜像，哪个能用用哪个
 MIRRORS="${MIRRORS:-DIRECT https://mirror.ghproxy.com/ https://gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/}"
-# tailscale-small 的 sha256（v1.106.6 精简版，换版本时同步改）
-SMALL_SHA256="${SMALL_SHA256:-8fdcdd6602bacfb0fe40fb62a81eb7903e94c6d84489487988b11915ec7cd96b}"
+# sha256 校验：优先拉 Release 附带的 tailscale-small.sha256（latest 自动跟随），
+# 拉不到时回退内置值（v1.106.6）；SMALL_SHA256 环境变量可强制指定
+SMALL_SHA256="${SMALL_SHA256:-}"
+EMBEDDED_SHA256="8fdcdd6602bacfb0fe40fb62a81eb7903e94c6d84489487988b11915ec7cd96b"
 # SOCKS5 代理（保留 outboundproxy）：使用方连路由器 tailnet IP:1055
 # 经家里宽带出去。SOCKS5_ADDR 环境变量可改地址，设空关闭。
 SOCKS5_ADDR="${SOCKS5_ADDR:-0.0.0.0:1055}"
@@ -82,7 +89,27 @@ fetch() {
     fi
 }
 
+fetch_sha256() {
+    # 从同一 Release 拉 tailscale-small.sha256，逐个镜像试，输出 64 位十六进制
+    for prefix in $MIRRORS; do
+        if [ "$prefix" = "DIRECT" ]; then url="${GH_URL}/tailscale-small.sha256"; else url="${prefix}${GH_URL}/tailscale-small.sha256"; fi
+        rm -f "$DAEMON.sha256.tmp"
+        fetch "$url" "$DAEMON.sha256.tmp" || continue
+        got=$(cut -d' ' -f1 < "$DAEMON.sha256.tmp" 2>/dev/null)
+        rm -f "$DAEMON.sha256.tmp"
+        case "$got" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
+                [ "${#got}" -eq 64 ] && { echo "$got"; return 0; } ;;
+        esac
+    done
+    return 1
+}
+
 download_small() {
+    # 先定目标 sha256：环境变量 > Release 附带文件 > 内置回退
+    if [ -z "$SMALL_SHA256" ]; then
+        SMALL_SHA256=$(fetch_sha256) || SMALL_SHA256="$EMBEDDED_SHA256"
+    fi
     # /data 里的文件重启还在，已有、能执行且 sha256 对得上就跳过下载；
     # sha 对不上说明是旧版，重新下载覆盖（换版本自动更新）
     if [ "$MODE" = "data" ] && [ -x "$DAEMON" ] && "$DAEMON" --version >/dev/null 2>&1; then
