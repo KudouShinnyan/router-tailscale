@@ -1,0 +1,52 @@
+name: auto-build
+on:
+  schedule:
+    - cron: "17 3 * * *"  # 每天查一次官方新版（UTC）
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: auto-build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 查官方最新版，比当前新且本仓没发过才编译
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(gh api repos/tailscale/tailscale/releases/latest --jq .tag_name)
+          echo "official latest: $latest"
+          echo "version=$latest" >> "$GITHUB_OUTPUT"
+          # 当前已发布 v1.106.6，等于或更旧直接跳过
+          newest=$(printf '%s\n%s\n' "v1.106.6" "$latest" | sort -V | tail -n1)
+          if [ "$latest" = "v1.106.6" ] || [ "$newest" != "$latest" ]; then
+            echo "not newer than v1.106.6, skip"; echo "build=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if gh release view "router-tailscale-$latest" >/dev/null 2>&1; then
+            echo "already released, skip"; echo "build=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "build=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        if: steps.check.outputs.build == 'true'
+        with:
+          go-version: stable
+      - name: 编译精简版并 UPX
+        if: steps.check.outputs.build == 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y upx-ucl
+          chmod +x build.sh
+          ./build.sh "${{ steps.check.outputs.version }}" dist
+      - name: 发 Release（附 sha256 文件供脚本校验）
+        if: steps.check.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ steps.check.outputs.version }}"
+          size=$(stat -c%s dist/tailscale-small)
+          gh release create "router-tailscale-$v" dist/tailscale-small dist/tailscale-small.sha256 \
+            --title "router-tailscale-$v" \
+            --notes "精简版 tailscale-small（$size 字节，arm64 二合一，支持 SOCKS5），由 GitHub Actions 跟随官方 $v 自动编译。配合仓库脚本使用，脚本拉 latest 并用 tailscale-small.sha256 校验。"
