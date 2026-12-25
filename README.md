@@ -140,7 +140,8 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 
 - **全机走出口节点**：`tailscale up --exit-node=<路由器设备名>`
   或客户端/后台选，整台机器流量经家里宽带。exit node 广播后需在
-  后台 Machines 页路由器设备 `...` → **Edit exit node** 批准
+  后台 [Machines 页](https://login.tailscale.com/admin/machines)
+  路由器设备 `...` → **Edit exit node** 批准
   （Exit Node 橙色徽章=待批准），与子网路由分开批准、互不替代：
   只批 exit node 访问不了家里子网设备，只批子网路由也不能全机走出口。
 - **只让特定程序走**：脚本在路由器上开了 SOCKS5
@@ -163,7 +164,8 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 1. 路由器广播局域网段（换成自家网段）：脚本带
    `ADVERTISE_ROUTES=192.168.1.0/24`，或已运行的守护进程直接
    `tailscale --socket=/tmp/tailscaled.sock set --advertise-routes=192.168.1.0/24`。
-2. 后台批准：Tailscale 管理后台 Machines 页找到路由器设备，
+2. 后台批准：Tailscale 管理后台
+   [Machines 页](https://login.tailscale.com/admin/machines) 找到路由器设备，
    点右侧 `...` → **Edit subnet routes**，勾选刚广播的网段
    （如 `192.168.1.0/24`）→ **Save**。设备名下 Subnets 橙色徽章
    就是待批准，批准后消失。
