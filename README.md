@@ -157,11 +157,17 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 
 两步缺一不可，只广播不批准访问不了：
 
-1. 路由器广播局域网段：脚本带 `ADVERTISE_ROUTES=192.168.1.0/24`
-   （换成自家网段），或已运行的守护进程直接
+1. 路由器广播局域网段（换成自家网段）：脚本带
+   `ADVERTISE_ROUTES=192.168.1.0/24`，或已运行的守护进程直接
    `tailscale --socket=/tmp/tailscaled.sock set --advertise-routes=192.168.1.0/24`。
-2. 到 Tailscale 管理后台找到路由器设备，Edit route settings 里
-   **批准这条子网路由**。exit node 批准和子网路由批准是两个开关，别混。
+2. 后台批准：Tailscale 管理后台 Machines 页找到路由器设备，
+   点右侧 `...` → **Edit subnet routes**，勾选刚广播的网段
+   （如 `192.168.1.0/24`）→ **Save**。设备名下 Subnets 橙色徽章
+   就是待批准，批准后消失。
+   exit node 是另一个开关（`...` → Edit exit node），
+   两者分开批准，只批 exit node 子网设备仍连不上。
+3. 客户端接受路由：安卓/iOS Tailscale App 默认接受；
+   Linux 客户端需 `tailscale up --accept-routes`。
 
 ### 2. 目标设备准备 SSH 登录（密码或公钥，按需求选）
 
@@ -188,14 +194,20 @@ sshd StrictModes 也拒绝）。属主与权限：家目录/`.ssh`/`authorized_k
 钥匙用 RSA2048（更长粘贴易被终端截断，加后核对行完整性）。
 分不清先 `ssh -v` 看 `remote software version`。
 
-### 3. 经 SOCKS 代理连接
+### 3. 连接与验证
 
-连接方若已在 tailnet 且接受子网路由，可直接连局域网 IP；
-不能改路由时经路由器 SOCKS5（tailnet IP:1055）转发，
-ProxyCommand 代理脚本目标 host/port 必须走参数、不要写死
-（写死 `127.0.0.1:22` 会连到路由器自己的 dropbear，
-症状是 `ssh -v` 显示 dropbear、公钥一直被拒；先确认连的是谁，
-再查钥匙权限）。
+- **直连（推荐）**：连接方装 Tailscale 并连上后，
+  SSH 客户端直接填局域网 IP:端口，跟在家连本地设备一样。
+  验证法：手机关 WiFi 用流量，Tailscale App 连接（显示 VPN 图标）后
+  SSH 局域网 IP，能连就是子网路由通了（在家连通不算数，
+  本来就在同一局域网）。
+- **经 SOCKS 代理**：连接方不能改路由时，经路由器
+  SOCKS5（tailnet IP:1055）转发。SOCKS 是路由器代拨，
+  不走子网路由、**不需要后台批准**，但每台连接方都要配代理，
+  不如直连省事。ProxyCommand 代理脚本目标 host/port 必须走参数、
+  不要写死（写死 `127.0.0.1:22` 会连到路由器自己的 dropbear，
+  症状是 `ssh -v` 显示 dropbear、公钥一直被拒；先确认连的是谁，
+  再查钥匙权限）。
 
 ### 4. 端口转发场景（WSL 等）
 
