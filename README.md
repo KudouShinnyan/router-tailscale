@@ -184,3 +184,76 @@ Release 提供 `tailscale-small-arm64`、`tailscale-small-armv7`、
 
 Actions 每日查官方新版自动多架构编译；手动触发可填版本并勾 force
 同版本重编、替换 Release 资产（旧资产先本地备份）。
+
+## 故障排查（实测踩坑）
+
+### 子网路由广播了却访问不了家里设备
+
+userspace 模式也支持子网路由，不用换完整版。两步缺一不可：
+
+1. 路由器广播局域网段：脚本带 `ADVERTISE_ROUTES=192.168.1.0/24`
+   （换成自家网段），或已运行的守护进程直接
+   `tailscale --socket=/tmp/tailscaled.sock set --advertise-routes=192.168.1.0/24`。
+2. 到 Tailscale 管理后台找到路由器设备，Edit route settings 里
+   **批准这条子网路由**。只广播不批准，tailnet 设备照样访问不了；
+   exit node 批准和子网路由批准是两个开关，别混。
+
+批准后 tailnet 设备可直接连家里局域网 IP（如某台电脑/WSL 转发的
+SSH 端口）。连不上先分清是路由没批准，还是目标设备本身没开服务/
+防火墙拦，不要一上来怀疑出口节点。
+
+### 经 SOCKS 代理 SSH 却连到路由器本身
+
+症状：明明连局域网某台机器，`ssh -v` 显示
+`remote software version dropbear`、公钥一直被拒——其实连到的是
+路由器自己的 dropbear，不是目标机。常见原因是 ProxyCommand 代理
+脚本把 SOCKS 目标地址写死成路由器 `127.0.0.1:22`，传参被忽略。
+
+代理脚本目标地址必须走参数（host/port 由调用方传入），不要写死。
+排查先 `ssh -v` 看对面软件版本和 offering 的钥匙，确认连的是谁，
+再查钥匙/权限，顺序反了会白折腾半天。
+
+### dropbear 只认 RSA，和 OpenSSH 别混
+
+老路由器 dropbear 只认 RSA 钥匙：ed25519 公钥加进
+`authorized_keys` 也会被拒，主机钥匙也只有 `ssh-rsa`。连接要带
+`-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa`，
+钥匙用 RSA2048（更长的 RSA 粘贴时容易被终端/手机 SSH 工具截断，
+加钥匙后核对文件长度/行完整性）。
+
+局域网电脑/WSL 一般是 OpenSSH，ed25519 正常可用。判断连的是哪种：
+`ssh -v` 看 `remote software version`，dropbear 按 RSA 准备，
+OpenSSH 按现代钥匙准备，不要拿一边的经验套另一边。
+
+### sudo 建 .ssh 导致公钥认证被拒
+
+`sudo mkdir ~/.ssh` 或 sudo 跑加钥匙命令，会把 `~/.ssh` 建成
+root 所有，之后普通用户写不进 `authorized_keys`，sshd 的
+StrictModes 也会拒绝。加钥匙不要带 sudo；已踩坑这样修：
+
+```sh
+sudo chown -R "$USER:$USER" ~/.ssh
+chmod 700 ~/.ssh
+chmod 600 ~/.ssh/authorized_keys
+ls -ld ~ ~/.ssh ~/.ssh/authorized_keys
+```
+
+家目录、`.ssh`、`authorized_keys` 三者属主都应是登录用户本人，
+权限分别不宽于 755/700/600。配置没问题却一直
+`Permission denied (publickey)` 时，先查这三处再查 sshd 配置
+（`sudo sshd -T | grep -iE 'pubkey|authorizedkeys|strictmodes'`）。
+
+### busybox wget 不支持 https
+
+路由器 busybox `wget` 拉 https 会报 `not an http or ftp url`，
+不是网络不通。下载脚本/二进制用路由器自带 `curl -L -o`（见流程
+第 2 节）。同理 busybox 可能没有 `sha256sum`，校验改用
+`openssl dgst -sha256 <文件>`，和 Release 附带 `.sha256` 对比。
+
+### Release 换版后旧资产还在
+
+`gh release upload --clobber` 只覆盖同名资产，改名/去掉的旧资产
+不会自动删除，会和新资产并存（如下线旧命名包后旧名还在列表里）。
+换版后核对 Release 资产列表，旧资产手动删
+（网页端编辑 Release 删除，或 `gh release delete-asset <tag> <资产名>`），
+删前本地留一份备份。版本号不变只换资产时同理。
