@@ -255,14 +255,9 @@ Release 提供 `tailscale-small-arm64`、`tailscale-small-armv7`、
 - `TAILSCALE_HOSTNAME=名字`：设备显示名。
 - `SOCKS5_ADDR`：SOCKS5 地址，设空关闭（默认 `0.0.0.0:1055`）。
 
-Actions 每日查官方新版自动多架构编译；手动触发可填版本并勾 force
-同版本重编、替换 Release 资产（旧资产先本地备份）。
+Actions 每日查官方新版自动多架构编译发 Release。
 
 ## 故障排查（实测踩坑）
-
-
-
-
 
 ### busybox wget 不支持 https
 
@@ -270,11 +265,3 @@ Actions 每日查官方新版自动多架构编译；手动触发可填版本并
 不是网络不通。下载脚本/二进制用路由器自带 `curl -L -o`（见流程
 第 2 节）。同理 busybox 可能没有 `sha256sum`，校验改用
 `openssl dgst -sha256 <文件>`，和 Release 附带 `.sha256` 对比。
-
-### Release 换版后旧资产还在
-
-`gh release upload --clobber` 只覆盖同名资产，改名/去掉的旧资产
-不会自动删除，会和新资产并存（如下线旧命名包后旧名还在列表里）。
-换版后核对 Release 资产列表，旧资产手动删
-（网页端编辑 Release 删除，或 `gh release delete-asset <tag> <资产名>`），
-删前本地留一份备份。版本号不变只换资产时同理。
