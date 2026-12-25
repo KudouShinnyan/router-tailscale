@@ -60,7 +60,7 @@ else
 fi
 # 下载源逐个尝试：直连 GitHub 不通就换镜像，哪个能用用哪个
 MIRRORS="${MIRRORS:-DIRECT https://mirror.ghproxy.com/ https://gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/}"
-# sha256 校验：优先拉 Release 附带的 tailscale-small.sha256（latest 自动跟随），
+# sha256 校验：优先拉 Release 附带的对应架构 .sha256（latest 自动跟随），
 # 拉不到时回退内置值（v1.106.6）；SMALL_SHA256 环境变量可强制指定
 SMALL_SHA256="${SMALL_SHA256:-}"
 EMBEDDED_SHA256=""  # 多架构后以 Release 附带 sha256 为准，不再内置单包值
@@ -113,7 +113,7 @@ fetch() {
 }
 
 fetch_sha256() {
-    # 从同一 Release 拉 tailscale-small.sha256，逐个镜像试，输出 64 位十六进制
+    # 从同一 Release 拉 $ASSET.sha256，逐个镜像试，输出 64 位十六进制
     for prefix in $MIRRORS; do
         if [ "$prefix" = "DIRECT" ]; then url="${GH_URL}/${ASSET}.sha256"; else url="${prefix}${GH_URL}/${ASSET}.sha256"; fi
         rm -f "$DAEMON.sha256.tmp"

@@ -23,7 +23,7 @@
   同一文件按文件名切换：软链接叫 `tailscale` 是命令、其他名字是守护进程。
   裁剪版只做出口节点：SSH、Serve/Funnel、Taildrop、TUN/OS 路由等都没有。
   GitHub Actions 每天查官方最新版，比已发布的新就自动编译发 Release
-  （tag `router-tailscale-v<官方版本>`，附 `tailscale-small.sha256`），
+  （tag `router-tailscale-v<官方版本>`，附各架构 `.sha256`），
   二进制不进仓库本体。脚本默认拉 latest 并用附带 sha256 校验，
   `/data` 里旧版 sha 对不上会自动重新下载覆盖；
   `RELEASE_TAG` 环境变量可锁定版本。保留 SOCKS5
@@ -80,9 +80,9 @@ curl -L -o /data/tailscale-start.sh https://raw.githubusercontent.com/KudouShinn
 也可以电脑下载脚本用 WinSCP 传到 `/data/` 再 `chmod +x` 手动跑。
 放 `/tmp`：先改脚本顶部 `MODE="tmp"` 再跑，自启也按这个值。
 
-脚本下载 `tailscale-small` 时先直连 GitHub，不通逐个换镜像
+脚本下载对应架构包时先直连 GitHub，不通逐个换镜像
 （mirror.ghproxy.com、gh-proxy.com、ghfast.top、ghproxy.net），
-校验体积、sha256（拉 Release 附带的 `tailscale-small.sha256`）、
+校验体积、sha256（拉 Release 附带的对应架构 `.sha256`）、
 可执行性，不过换下一个源。镜像列表 `MIRRORS` 可环境变量覆盖；
 默认拉 latest，`RELEASE_TAG=router-tailscale-v1.106.6` 可锁定版本。
 
@@ -168,8 +168,7 @@ rm -rf /data/tailscale /data/tailscale-bin /data/tailscale-start.sh
 
 Release 提供 `tailscale-small-arm64`、`tailscale-small-armv7`、
 `tailscale-small-x86_64`、`tailscale-small-mips`（小端 softfloat）四包，
-各附 `.sha256`，另有 `checksums.txt` 汇总；旧名 `tailscale-small`
-仍是 arm64 兼容包。`tailscale-start.sh` 启动时检测 `uname -m`、libc
+各附 `.sha256`，另有 `checksums.txt` 汇总。`tailscale-start.sh` 启动时检测 `uname -m`、libc
 与字节序，日志明说选哪个包，校验 sha256 与 `--version`，新包跑不起来
 自动回滚旧包；不支持的架构直接报错不硬装，arm64 不悄悄降级 32 位包。
 
