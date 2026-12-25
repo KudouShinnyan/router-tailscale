@@ -85,6 +85,7 @@ detect_arch() {
         aarch64|arm64) ARCH="arm64" ;;
         armv7*|armhf) ARCH="armv7" ;;
         x86_64|amd64) ARCH="x86_64" ;;
+        i386|i686) ARCH="x86" ;;
         mips|mipsel)
             if [ "$endian" = "513" ]; then ARCH="mips"; else log "big-endian mips not supported (no package), abort"; return 1; fi ;;
         *) log "unsupported arch: uname=$m libc=$libc, no package, abort"; return 1 ;;

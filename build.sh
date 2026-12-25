@@ -1,6 +1,6 @@
 #!/bin/sh
 # 编译精简版 tailscale-small（二合一，保留 SOCKS5/outboundproxy）
-# 用法: ./build.sh v1.106.6 [输出目录] [架构 arm64|armv7|x86_64|mips]
+# 用法: ./build.sh v1.106.6 [输出目录] [架构 arm64|armv7|x86_64|x86|mips]
 set -eu
 VERSION="${1:?usage: build.sh <tailscale-tag> [outdir]}"
 OUT="${2:-.}"
@@ -9,8 +9,9 @@ case "$ARCH" in
   arm64) GOARCH=arm64; GOARM=; GOMIPS= ;;
   armv7) GOARCH=arm; GOARM=7; GOMIPS= ;;
   x86_64) GOARCH=amd64; GOARM=; GOMIPS= ;;
+  x86) GOARCH=386; GOARM=; GOMIPS= ;;
   mips) GOARCH=mipsle; GOARM=; GOMIPS=softfloat ;;
-  *) echo "unsupported arch: $ARCH (arm64|armv7|x86_64|mips)" >&2; exit 1 ;;
+  *) echo "unsupported arch: $ARCH (arm64|armv7|x86_64|x86|mips)" >&2; exit 1 ;;
 esac
 export GOARCH GOARM GOMIPS
 echo "build arch=$ARCH GOARCH=$GOARCH GOARM=${GOARM:-} GOMIPS=${GOMIPS:-}"
