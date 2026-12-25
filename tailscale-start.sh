@@ -63,12 +63,35 @@ MIRRORS="${MIRRORS:-DIRECT https://mirror.ghproxy.com/ https://gh-proxy.com/ htt
 # sha256 校验：优先拉 Release 附带的 tailscale-small.sha256（latest 自动跟随），
 # 拉不到时回退内置值（v1.106.6）；SMALL_SHA256 环境变量可强制指定
 SMALL_SHA256="${SMALL_SHA256:-}"
-EMBEDDED_SHA256="8fdcdd6602bacfb0fe40fb62a81eb7903e94c6d84489487988b11915ec7cd96b"
+EMBEDDED_SHA256=""  # 多架构后以 Release 附带 sha256 为准，不再内置单包值
 # SOCKS5 代理（保留 outboundproxy）：使用方连路由器 tailnet IP:1055
 # 经家里宽带出去。SOCKS5_ADDR 环境变量可改地址，设空关闭。
 SOCKS5_ADDR="${SOCKS5_ADDR:-0.0.0.0:1055}"
+# 功能开关（默认安静）：子网路由广播默认关，填局域网段才开，如 ADVERTISE_ROUTES=192.168.1.0/24
+# 后台批准路由后 tailnet 设备可访问家里 DHCP 设备。exit node 默认开，MagicDNS 默认跟随账号。
+ADVERTISE_ROUTES="${ADVERTISE_ROUTES:-}"
+ADVERTISE_EXIT_NODE="${ADVERTISE_EXIT_NODE:-1}"
+ACCEPT_DNS="${ACCEPT_DNS:-}"
+HOSTNAME_ARG="${TAILSCALE_HOSTNAME:-}"
 
 log() { echo "[tailscale-start] $*" >> "$LOG"; echo "[tailscale-start] $*"; }
+detect_arch() {
+    m=$(uname -m 2>/dev/null || echo unknown)
+    endian=$(printf '\001\002' | od -An -tu2 2>/dev/null | tr -d ' ')
+    libc="unknown"
+    ls /lib/ld-musl-* >/dev/null 2>&1 && libc="musl"
+    ls /lib*/libc.so.6 >/dev/null 2>&1 && libc="glibc"
+    case "$m" in
+        aarch64|arm64) ARCH="arm64" ;;
+        armv7*|armhf) ARCH="armv7" ;;
+        x86_64|amd64) ARCH="x86_64" ;;
+        mips|mipsel)
+            if [ "$endian" = "513" ]; then ARCH="mips"; else log "big-endian mips not supported (no package), abort"; return 1; fi ;;
+        *) log "unsupported arch: uname=$m libc=$libc, no package, abort"; return 1 ;;
+    esac
+    ASSET="tailscale-small-$ARCH"
+    log "detected uname=$m libc=$libc endian=$endian -> package $ASSET"
+}
 mkdir -p "$BIN_DIR" "$STATE_DIR"
 DAEMON="$BIN_DIR/tailscale-small"
 CLI="$BIN_DIR/tailscale"
@@ -92,7 +115,7 @@ fetch() {
 fetch_sha256() {
     # 从同一 Release 拉 tailscale-small.sha256，逐个镜像试，输出 64 位十六进制
     for prefix in $MIRRORS; do
-        if [ "$prefix" = "DIRECT" ]; then url="${GH_URL}/tailscale-small.sha256"; else url="${prefix}${GH_URL}/tailscale-small.sha256"; fi
+        if [ "$prefix" = "DIRECT" ]; then url="${GH_URL}/${ASSET}.sha256"; else url="${prefix}${GH_URL}/${ASSET}.sha256"; fi
         rm -f "$DAEMON.sha256.tmp"
         fetch "$url" "$DAEMON.sha256.tmp" || continue
         got=$(cut -d' ' -f1 < "$DAEMON.sha256.tmp" 2>/dev/null)
@@ -108,7 +131,7 @@ fetch_sha256() {
 download_small() {
     # 先定目标 sha256：环境变量 > Release 附带文件 > 内置回退
     if [ -z "$SMALL_SHA256" ]; then
-        SMALL_SHA256=$(fetch_sha256) || SMALL_SHA256="$EMBEDDED_SHA256"
+        SMALL_SHA256=$(fetch_sha256) || { [ "$ARCH" = "arm64" ] && SMALL_SHA256="$EMBEDDED_SHA256" || SMALL_SHA256=""; }
     fi
     # /data 里的文件重启还在，已有、能执行且 sha256 对得上就跳过下载；
     # sha 对不上说明是旧版，重新下载覆盖（换版本自动更新）
@@ -125,8 +148,8 @@ download_small() {
     round=1
     while [ "$round" -le 2 ]; do
         for prefix in $MIRRORS; do
-            if [ "$prefix" = "DIRECT" ]; then url="${GH_URL}/tailscale-small"; else url="${prefix}${GH_URL}/tailscale-small"; fi
-            log "downloading tailscale-small from $prefix (round $round)"
+            if [ "$prefix" = "DIRECT" ]; then url="${GH_URL}/${ASSET}"; else url="${prefix}${GH_URL}/${ASSET}"; fi
+            log "downloading $ASSET from $prefix (round $round)"
             rm -f "$DAEMON.tmp"
             fetch "$url" "$DAEMON.tmp" || { log "fetch failed, next source"; continue; }
             size=$(wc -c < "$DAEMON.tmp" 2>/dev/null || echo 0)
@@ -137,8 +160,14 @@ download_small() {
             fi
             chmod +x "$DAEMON.tmp"
             if ! "$DAEMON.tmp" --version >/dev/null 2>&1; then log "not executable, next source"; continue; fi
+            [ -f "$DAEMON" ] && cp "$DAEMON" "$DAEMON.bak"
             mv "$DAEMON.tmp" "$DAEMON"
-            log "tailscale-small ok ($size bytes, via $prefix)"
+            if ! "$DAEMON" --version >/dev/null 2>&1; then
+                log "new binary failed --version, rollback"
+                [ -f "$DAEMON.bak" ] && mv "$DAEMON.bak" "$DAEMON"
+                return 1
+            fi
+            log "tailscale-small ok ($size bytes, via $prefix, sha256 verified)"
             return 0
         done
         round=$((round+1)); sleep 5
@@ -155,6 +184,7 @@ while [ "$i" -lt 30 ]; do
     i=$((i+1)); sleep 2
 done
 
+detect_arch || exit 1
 download_small || exit 1
 ln -sf "$DAEMON" "$CLI"
 
@@ -182,8 +212,14 @@ extract_auth_url() {
     tail -n "+$((LOG_LINES_BEFORE + 1))" "$LOG" 2>/dev/null | \
         sed -n 's/.*\(https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9_-]*\).*/\1/p' | tail -n 1
 }
-log "tailscale up --advertise-exit-node"
-"$CLI" --socket="$SOCKET" up --advertise-exit-node >>"$LOG" 2>&1 &
+UP_ARGS=""
+[ "$ADVERTISE_EXIT_NODE" = "1" ] && UP_ARGS="$UP_ARGS --advertise-exit-node"
+[ -n "$ADVERTISE_ROUTES" ] && UP_ARGS="$UP_ARGS --advertise-routes=$ADVERTISE_ROUTES"
+[ -n "$ACCEPT_DNS" ] && UP_ARGS="$UP_ARGS --accept-dns=$ACCEPT_DNS"
+[ -n "$HOSTNAME_ARG" ] && UP_ARGS="$UP_ARGS --hostname=$HOSTNAME_ARG"
+log "tailscale up$UP_ARGS"
+# shellcheck disable=SC2086
+"$CLI" --socket="$SOCKET" up $UP_ARGS >>"$LOG" 2>&1 &
 UP_PID=$!
 PRINTED_URL=""
 WAIT_TICKS=0

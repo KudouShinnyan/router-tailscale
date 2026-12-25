@@ -163,3 +163,24 @@ rm -rf /data/tailscale /data/tailscale-bin /data/tailscale-start.sh
 `tailscale-small` 由官方 Tailscale 源码（BSD-3-Clause）裁剪编译，
 上游：https://github.com/tailscale/tailscale 。本仓库脚本与文档供自用参考，
 刷机/开 SSH 的风险自担。
+
+## 多架构与功能开关
+
+Release 提供 `tailscale-small-arm64`、`tailscale-small-armv7`、
+`tailscale-small-x86_64`、`tailscale-small-mips`（小端 softfloat）四包，
+各附 `.sha256`，另有 `checksums.txt` 汇总；旧名 `tailscale-small`
+仍是 arm64 兼容包。`tailscale-start.sh` 启动时检测 `uname -m`、libc
+与字节序，日志明说选哪个包，校验 sha256 与 `--version`，新包跑不起来
+自动回滚旧包；不支持的架构直接报错不硬装，arm64 不悄悄降级 32 位包。
+
+功能开关（环境变量，默认安静）：
+
+- `ADVERTISE_ROUTES=192.168.1.0/24`：子网路由广播，默认关。填局域网段
+  后到 Tailscale 后台批准路由，tailnet 设备可访问家里 DHCP 设备。
+- `ADVERTISE_EXIT_NODE=0`：关 exit node 广播（默认开）。
+- `ACCEPT_DNS=true|false`：MagicDNS 接受开关，默认跟随账号设置。
+- `TAILSCALE_HOSTNAME=名字`：设备显示名。
+- `SOCKS5_ADDR`：SOCKS5 地址，设空关闭（默认 `0.0.0.0:1055`）。
+
+Actions 每日查官方新版自动多架构编译；手动触发可填版本并勾 force
+同版本重编、替换 Release 资产（旧资产先本地备份）。
