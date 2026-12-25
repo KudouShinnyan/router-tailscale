@@ -81,11 +81,9 @@ jobs:
         run: |
           v="${{ needs.check.outputs.version }}"
           cd dist
-          cp tailscale-small-arm64 tailscale-small
-          sha256sum tailscale-small > tailscale-small.sha256
           sha256sum tailscale-small-* > checksums.txt
           ls -lh
-          assets="tailscale-small tailscale-small.sha256 tailscale-small-arm64 tailscale-small-arm64.sha256 tailscale-small-armv7 tailscale-small-armv7.sha256 tailscale-small-x86_64 tailscale-small-x86_64.sha256 tailscale-small-mips tailscale-small-mips.sha256 checksums.txt"
+          assets="tailscale-small-arm64 tailscale-small-arm64.sha256 tailscale-small-armv7 tailscale-small-armv7.sha256 tailscale-small-x86_64 tailscale-small-x86_64.sha256 tailscale-small-mips tailscale-small-mips.sha256 checksums.txt"
           if gh release view "router-tailscale-$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "router-tailscale-$v" --repo "$GITHUB_REPOSITORY" --clobber $assets
           else
