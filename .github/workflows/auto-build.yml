@@ -1,52 +1,95 @@
 name: auto-build
 on:
   schedule:
-    - cron: "17 3 * * *"  # 每天查一次官方新版（UTC）
+    - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "official tag (empty=latest; current version rebuilds same release)"
+        required: false
+        default: ""
+      force:
+        description: "force rebuild and replace same-version release assets"
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: write
 concurrency:
   group: auto-build
   cancel-in-progress: false
 jobs:
-  build:
+  check:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      build: ${{ steps.check.outputs.build }}
     steps:
-      - uses: actions/checkout@v4
-      - name: 查官方最新版，比当前新且本仓没发过才编译
+      - name: check official latest
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_FORCE: ${{ inputs.force }}
         run: |
-          latest=$(gh api repos/tailscale/tailscale/releases/latest --jq .tag_name)
-          echo "official latest: $latest"
+          latest="${INPUT_VERSION:-$(gh api repos/tailscale/tailscale/releases/latest --jq .tag_name)}"
+          echo "version: $latest force=$INPUT_FORCE"
           echo "version=$latest" >> "$GITHUB_OUTPUT"
-          # 当前已发布 v1.106.6，等于或更旧直接跳过
+          if [ "$INPUT_FORCE" = "true" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           newest=$(printf '%s\n%s\n' "v1.106.6" "$latest" | sort -V | tail -n1)
           if [ "$latest" = "v1.106.6" ] || [ "$newest" != "$latest" ]; then
             echo "not newer than v1.106.6, skip"; echo "build=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if gh release view "router-tailscale-$latest" >/dev/null 2>&1; then
+          if gh release view "router-tailscale-$latest" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "already released, skip"; echo "build=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           echo "build=true" >> "$GITHUB_OUTPUT"
+  build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, armv7, x86_64, mips]
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        if: steps.check.outputs.build == 'true'
         with:
           go-version: stable
-      - name: 编译精简版并 UPX
-        if: steps.check.outputs.build == 'true'
+      - name: build tailscale-small ${{ matrix.arch }} + UPX
         run: |
           sudo apt-get update && sudo apt-get install -y upx-ucl
           chmod +x build.sh
-          ./build.sh "${{ steps.check.outputs.version }}" dist
-      - name: 发 Release（附 sha256 文件供脚本校验）
-        if: steps.check.outputs.build == 'true'
+          ./build.sh "${{ needs.check.outputs.version }}" dist "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tailscale-small-${{ matrix.arch }}
+          path: dist/*
+  release:
+    needs: [check, build]
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: create or replace release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v="${{ steps.check.outputs.version }}"
-          size=$(stat -c%s dist/tailscale-small)
-          gh release create "router-tailscale-$v" dist/tailscale-small dist/tailscale-small.sha256 \
-            --title "router-tailscale-$v" \
-            --notes "精简版 tailscale-small（$size 字节，arm64 二合一，支持 SOCKS5），由 GitHub Actions 跟随官方 $v 自动编译。配合仓库脚本使用，脚本拉 latest 并用 tailscale-small.sha256 校验。"
+          v="${{ needs.check.outputs.version }}"
+          cd dist
+          cp tailscale-small-arm64 tailscale-small
+          sha256sum tailscale-small > tailscale-small.sha256
+          sha256sum tailscale-small-* > checksums.txt
+          ls -lh
+          assets="tailscale-small tailscale-small.sha256 tailscale-small-arm64 tailscale-small-arm64.sha256 tailscale-small-armv7 tailscale-small-armv7.sha256 tailscale-small-x86_64 tailscale-small-x86_64.sha256 tailscale-small-mips tailscale-small-mips.sha256 checksums.txt"
+          if gh release view "router-tailscale-$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "router-tailscale-$v" --repo "$GITHUB_REPOSITORY" --clobber $assets
+          else
+            gh release create "router-tailscale-$v" --repo "$GITHUB_REPOSITORY" $assets \
+              --title "router-tailscale-$v" \
+              --notes "tailscale-small multi-arch (arm64/armv7/x86_64/mips, SOCKS5, subnet-route advertise off by default), built by Actions from official $v. Script picks package by arch and verifies sha256."
+          fi
