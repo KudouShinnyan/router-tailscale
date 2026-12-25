@@ -163,10 +163,20 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 2. 到 Tailscale 管理后台找到路由器设备，Edit route settings 里
    **批准这条子网路由**。exit node 批准和子网路由批准是两个开关，别混。
 
-### 2. 目标设备准备 SSH 公钥授权
+### 2. 目标设备准备 SSH 登录（密码或公钥，按需求选）
 
-目标机开 SSH 服务，把连接方公钥加进目标用户 `~/.ssh/authorized_keys`，
-**不要带 sudo**（sudo 建的 `.ssh` 是 root 所有，普通用户写不进、
+目标机开 SSH 服务即可，登录方式二选一，不必都配：
+
+- **密码登录**：自己的设备、自己手动连，直接用目标机账号密码就行，
+  不用加公钥。前提是 sshd 允许密码登录
+  （`PasswordAuthentication yes`，`sudo sshd -T | grep -i passwordauthentication`
+  可查）；密码别太弱，且只经 tailnet/子网路由连、不要把 SSH 端口
+  暴露到公网。
+- **公钥登录（可选）**：适合智能体/脚本免密自动连、频繁连接，
+  或不想每次输密码时用。把连接方公钥加进目标用户
+  `~/.ssh/authorized_keys`，撤销时删掉那一行即可，不用改密码。
+
+加公钥时**不要带 sudo**（sudo 建的 `.ssh` 是 root 所有，普通用户写不进、
 sshd StrictModes 也拒绝）。属主与权限：家目录/`.ssh`/`authorized_keys`
 都归登录用户，权限不宽于 755/700/600；已踩坑修法
 `sudo chown -R "$USER:$USER" ~/.ssh && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys`。
@@ -192,7 +202,8 @@ ProxyCommand 代理脚本目标 host/port 必须走参数、不要写死
 WSL 的 IP 在 NAT 后，局域网连不到时在 Windows 做端口转发
 （如外部 2222 转到 WSL 的 22）：
 `netsh interface portproxy show all` 先确认转发目标，
-连接方连电脑局域网 IP:2222 即可，公钥授权仍加在 WSL 用户家目录。
+连接方连电脑局域网 IP:2222 即可，用 WSL 账号密码登录，
+或按上一步把公钥加在 WSL 用户家目录免密连。
 连不上分清是子网路由没批准、转发没配，还是目标服务没开/防火墙拦。
 
 ## 卸载
