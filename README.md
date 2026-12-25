@@ -147,6 +147,54 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
   [RuiNyanBot 的 wechat-exit 说明](https://github.com/KudouShinnyan/RuiNyanBot/blob/main/tools/wechat-exit/README.md)
   「本地模式怎么连路由器 SOCKS」。
 
+## 连接家里子网设备（完整流程）
+
+路由器当出口之外，还能让 tailnet 设备访问家里局域网设备
+（电脑、WSL、NAS 等），不用给每台装 Tailscale。userspace 模式
+也支持子网路由，不用换完整版。
+
+### 1. 广播子网路由并后台批准
+
+两步缺一不可，只广播不批准访问不了：
+
+1. 路由器广播局域网段：脚本带 `ADVERTISE_ROUTES=192.168.1.0/24`
+   （换成自家网段），或已运行的守护进程直接
+   `tailscale --socket=/tmp/tailscaled.sock set --advertise-routes=192.168.1.0/24`。
+2. 到 Tailscale 管理后台找到路由器设备，Edit route settings 里
+   **批准这条子网路由**。exit node 批准和子网路由批准是两个开关，别混。
+
+### 2. 目标设备准备 SSH 公钥授权
+
+目标机开 SSH 服务，把连接方公钥加进目标用户 `~/.ssh/authorized_keys`，
+**不要带 sudo**（sudo 建的 `.ssh` 是 root 所有，普通用户写不进、
+sshd StrictModes 也拒绝）。属主与权限：家目录/`.ssh`/`authorized_keys`
+都归登录用户，权限不宽于 755/700/600；已踩坑修法
+`sudo chown -R "$USER:$USER" ~/.ssh && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys`。
+
+钥匙类型看对面 SSH 实现：局域网电脑/WSL 一般 OpenSSH，ed25519 正常；
+老路由器 dropbear 只认 RSA（ed25519 加了也被拒、主机钥匙只有
+`ssh-rsa`），连接带
+`-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa`，
+钥匙用 RSA2048（更长粘贴易被终端截断，加后核对行完整性）。
+分不清先 `ssh -v` 看 `remote software version`。
+
+### 3. 经 SOCKS 代理连接
+
+连接方若已在 tailnet 且接受子网路由，可直接连局域网 IP；
+不能改路由时经路由器 SOCKS5（tailnet IP:1055）转发，
+ProxyCommand 代理脚本目标 host/port 必须走参数、不要写死
+（写死 `127.0.0.1:22` 会连到路由器自己的 dropbear，
+症状是 `ssh -v` 显示 dropbear、公钥一直被拒；先确认连的是谁，
+再查钥匙权限）。
+
+### 4. 端口转发场景（WSL 等）
+
+WSL 的 IP 在 NAT 后，局域网连不到时在 Windows 做端口转发
+（如外部 2222 转到 WSL 的 22）：
+`netsh interface portproxy show all` 先确认转发目标，
+连接方连电脑局域网 IP:2222 即可，公钥授权仍加在 WSL 用户家目录。
+连不上分清是子网路由没批准、转发没配，还是目标服务没开/防火墙拦。
+
 ## 卸载
 
 ```sh
@@ -187,61 +235,9 @@ Actions 每日查官方新版自动多架构编译；手动触发可填版本并
 
 ## 故障排查（实测踩坑）
 
-### 子网路由广播了却访问不了家里设备
 
-userspace 模式也支持子网路由，不用换完整版。两步缺一不可：
 
-1. 路由器广播局域网段：脚本带 `ADVERTISE_ROUTES=192.168.1.0/24`
-   （换成自家网段），或已运行的守护进程直接
-   `tailscale --socket=/tmp/tailscaled.sock set --advertise-routes=192.168.1.0/24`。
-2. 到 Tailscale 管理后台找到路由器设备，Edit route settings 里
-   **批准这条子网路由**。只广播不批准，tailnet 设备照样访问不了；
-   exit node 批准和子网路由批准是两个开关，别混。
 
-批准后 tailnet 设备可直接连家里局域网 IP（如某台电脑/WSL 转发的
-SSH 端口）。连不上先分清是路由没批准，还是目标设备本身没开服务/
-防火墙拦，不要一上来怀疑出口节点。
-
-### 经 SOCKS 代理 SSH 却连到路由器本身
-
-症状：明明连局域网某台机器，`ssh -v` 显示
-`remote software version dropbear`、公钥一直被拒——其实连到的是
-路由器自己的 dropbear，不是目标机。常见原因是 ProxyCommand 代理
-脚本把 SOCKS 目标地址写死成路由器 `127.0.0.1:22`，传参被忽略。
-
-代理脚本目标地址必须走参数（host/port 由调用方传入），不要写死。
-排查先 `ssh -v` 看对面软件版本和 offering 的钥匙，确认连的是谁，
-再查钥匙/权限，顺序反了会白折腾半天。
-
-### dropbear 只认 RSA，和 OpenSSH 别混
-
-老路由器 dropbear 只认 RSA 钥匙：ed25519 公钥加进
-`authorized_keys` 也会被拒，主机钥匙也只有 `ssh-rsa`。连接要带
-`-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa`，
-钥匙用 RSA2048（更长的 RSA 粘贴时容易被终端/手机 SSH 工具截断，
-加钥匙后核对文件长度/行完整性）。
-
-局域网电脑/WSL 一般是 OpenSSH，ed25519 正常可用。判断连的是哪种：
-`ssh -v` 看 `remote software version`，dropbear 按 RSA 准备，
-OpenSSH 按现代钥匙准备，不要拿一边的经验套另一边。
-
-### sudo 建 .ssh 导致公钥认证被拒
-
-`sudo mkdir ~/.ssh` 或 sudo 跑加钥匙命令，会把 `~/.ssh` 建成
-root 所有，之后普通用户写不进 `authorized_keys`，sshd 的
-StrictModes 也会拒绝。加钥匙不要带 sudo；已踩坑这样修：
-
-```sh
-sudo chown -R "$USER:$USER" ~/.ssh
-chmod 700 ~/.ssh
-chmod 600 ~/.ssh/authorized_keys
-ls -ld ~ ~/.ssh ~/.ssh/authorized_keys
-```
-
-家目录、`.ssh`、`authorized_keys` 三者属主都应是登录用户本人，
-权限分别不宽于 755/700/600。配置没问题却一直
-`Permission denied (publickey)` 时，先查这三处再查 sshd 配置
-（`sudo sshd -T | grep -iE 'pubkey|authorizedkeys|strictmodes'`）。
 
 ### busybox wget 不支持 https
 
