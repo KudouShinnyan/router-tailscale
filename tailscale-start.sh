@@ -3,10 +3,6 @@
 # 测试设备：小米 AX3000T（RD03）原厂固件，其他支持 SSH 的设备可参考。
 # 只有精简二合一单文件 tailscale-small（约4.3MB，同一文件按文件名切换：
 # 软链接叫 tailscale 是命令、其他名字是守护进程）。
-# 存放模式（默认 data，持久）：
-#   data = /data/tailscale-bin（闪存，重启还在、不占内存，开机自启默认这个）
-#   tmp  = /tmp/tailscale-bin（RAM，重启重新下载、占内存）
-# 存放由下面 MODE 那行决定（手动和开机自启都按它）：想用 tmp 把 data 改 tmp。
 # UCI path 不带参数，只写 /data/tailscale-start.sh。
 # 登录状态存 /data/tailscale/state，重启不用重新授权。
 # AX3000T 只有 256MB 内存，默认 TUN 模式一启动路由器就重启，
@@ -17,8 +13,8 @@
 # 防火墙启动，所以非终端调用先后台重跑自身、父进程立即退出；
 # SSH 手动跑保持前台，登录链接直接显示在终端。
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1 /data/tailscale-start.sh
-# ↓↓ 存放模式：data（默认持久）/ tmp（每次开机重新下载）。
-#    手动和开机自启都按这行，想用 tmp 改成 MODE="tmp"。
+# 存放模式：data=/data/tailscale-bin（闪存持久，默认）/ tmp=/tmp/tailscale-bin（RAM，重启重新下载）。
+# 手动和开机自启都按这行，想用 tmp 改成 MODE="tmp"。
 MODE="data"
 if [ -z "${TAILSCALE_START_BG:-}" ] && [ -z "${TAILSCALE_START_FOREGROUND:-}" ] && [ ! -t 0 ]; then
     case "$0" in
@@ -60,8 +56,7 @@ else
 fi
 # 下载源逐个尝试：直连 GitHub 不通就换镜像，哪个能用用哪个
 MIRRORS="${MIRRORS:-DIRECT https://mirror.ghproxy.com/ https://gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/}"
-# sha256 校验：优先拉 Release 附带的对应架构 .sha256（latest 自动跟随），
-# 拉不到时回退内置值（v1.106.6）；SMALL_SHA256 环境变量可强制指定
+# sha256 校验：拉 Release 附带的对应架构 .sha256；SMALL_SHA256 环境变量可强制指定
 SMALL_SHA256="${SMALL_SHA256:-}"
 EMBEDDED_SHA256=""  # 多架构后以 Release 附带 sha256 为准，不再内置单包值
 # SOCKS5 代理（保留 outboundproxy）：使用方连路由器 tailnet IP:1055
@@ -130,7 +125,7 @@ fetch_sha256() {
 }
 
 download_small() {
-    # 先定目标 sha256：环境变量 > Release 附带文件 > 内置回退
+    # 先定目标 sha256：环境变量 > Release 附带文件
     if [ -z "$SMALL_SHA256" ]; then
         SMALL_SHA256=$(fetch_sha256) || { [ "$ARCH" = "arm64" ] && SMALL_SHA256="$EMBEDDED_SHA256" || SMALL_SHA256=""; }
     fi
