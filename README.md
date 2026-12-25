@@ -14,8 +14,8 @@
   底子；不是所有原厂固件都行）、有 `/data` 之类持久目录、
   闪存/内存小装不下官方 tailscale。满足这些的设备都可按本流程参考，差异自担。
 - **实测例子：小米 AX3000T（RD03）原厂固件**，保留米家、不刷 OpenWrt，
-  以下流程在这台上实测跑通；文中具体数字（/data 剩余、256MB 内存、
-  橙灯转蓝等）是这台的实测值，其他设备按自身情况调整。
+  以下流程在这台上实测跑通；文中具体数字（/data 剩余、256MB 内存等）
+  是这台的实测值，其他设备按自身情况调整。
 - 只有精简二合一单文件 `tailscale-small`（约 4.3MB）：官方源码
   用 `ts_include_cli` 合并命令与守护进程，`ts_omit_*` 裁掉用不上的功能
   （只留出口节点、用户态网络、NAT 穿透、DNS 等必需项），
@@ -130,7 +130,7 @@ uci commit firewall
 SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/手动撞自启
 不会重复启动），开机 WAN 没拨上会等网络。
 
-验证：`uci show firewall.tailscale`；重启路由器（实测机橙灯转蓝稍久属正常），
+验证：`uci show firewall.tailscale`；重启路由器，正常等待启动完成，
 `ps | grep tailscale` 应有进程，日志 `/tmp/tailscale-start.log`。
 
 ## 使用方（国外机器）
