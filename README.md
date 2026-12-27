@@ -78,7 +78,8 @@ curl -L -o /data/tailscale-start.sh https://raw.githubusercontent.com/KudouShinn
 ```
 
 也可以电脑下载脚本用 WinSCP 传到 `/data/` 再 `chmod +x` 手动跑。
-放 `/tmp`：先改脚本顶部 `MODE="tmp"` 再跑，自启也按这个值。
+（闪存不够、`/data` 放不下的设备可以放 `/tmp`：先改脚本顶部
+`MODE="tmp"` 再跑，自启也按这个值；一般设备不用管这一条。）
 
 脚本下载对应架构包时先直连 GitHub，不通逐个换镜像
 （mirror.ghproxy.com、gh-proxy.com、ghfast.top、ghproxy.net），
