@@ -5,7 +5,7 @@
 # 软链接叫 tailscale 是命令、其他名字是守护进程）。
 # UCI path 不带参数，只写 /data/tailscale-start.sh。
 # 登录状态存 /data/tailscale/state，重启不用重新授权。
-# AX3000T 只有 256MB 内存，实测默认 TUN 模式下路由器会重启（各机型不一，未必立刻），
+# AX3000T 只有 256MB 内存，我们实测跑全量版默认 TUN 模式时路由器重启过，
 # 所以固定用户态网络（--tun=userspace-networking，不建 TUN、不改防火墙），
 # 并用 GOMEMLIMIT 压住 Go 堆内存。用户态出口只转发 TCP/UDP（和 ping），
 # 微信长连是 TCP，够用。
