@@ -17,12 +17,12 @@
 # 手动和开机自启都按这行，想用 tmp 改成 MODE="tmp"。
 # 脚本版本（语义化版本，与 tailscale 二进制版本独立）：
 # MAJOR=不兼容改动，MINOR=新命令/新功能，PATCH=修 bug/文案。改脚本行为须递增。
-SCRIPT_VERSION="1.0.0"
+SCRIPT_VERSION="1.1.0"
 MODE="data"
 
 CMD="${1:-start}"
 case "$CMD" in
-    start|install|update|check-update|versions|rename|status|stop|restart|self-update|help|-h|--help) ;;
+    start|install|update|check-update|versions|rename|status|stop|restart|self-update|detect|help|-h|--help) ;;
     *) echo "unknown command: $CMD" >&2; echo "run: $0 help" >&2; exit 2 ;;
 esac
 [ $# -gt 0 ] && shift
@@ -97,6 +97,7 @@ usage() {
   versions [--json]       列出可装版本（标当前/最新/锁定/本机架构）
   rename [auto|back|名字] 改设备名，默认 auto=ruinyan-tailscale-router-xxxx
   status [--json]         看版本、运行状态、设备名
+  detect [--json]         检测本机适合哪档持久化（UCI/钩子/systemd/不持久）
   self-update [--check]   更新脚本自身（--check 只查不换）
   stop / restart          停 / 重启
   help                    本说明
@@ -840,8 +841,41 @@ cmd_status() {
     return 0
 }
 
+cmd_detect() {
+    has_uci=0; command -v uci >/dev/null 2>&1 && has_uci=1
+    has_systemd=0
+    if command -v systemctl >/dev/null 2>&1 && [ "$(cat /proc/1/comm 2>/dev/null)" = "systemd" ]; then has_systemd=1; fi
+    hook=""
+    [ -d /jffs/scripts ] && hook="/jffs/scripts/services-start"
+    [ -z "$hook" ] && [ -f /etc/rc.local ] && hook="/etc/rc.local"
+    [ -z "$hook" ] && command -v crontab >/dev/null 2>&1 && hook="crontab @reboot"
+    persist_dir=""
+    for d in /data /jffs /opt; do
+        if [ -d "$d" ] && [ -w "$d" ]; then persist_dir="$d"; break; fi
+    done
+    free_kb=""
+    [ -n "$persist_dir" ] && free_kb=$(df -k "$persist_dir" 2>/dev/null | awk 'NR==2{print $4}')
+    if [ "$has_uci" = "1" ]; then tier="uci"; advice="用 UCI firewall include 开机自启（README 第 4 节，AX3000T 实测）"
+    elif [ "$has_systemd" = "1" ]; then tier="systemd"; advice="写 oneshot unit 并 systemctl enable（README 持久化分档）"
+    elif [ -n "$hook" ] && [ -n "$persist_dir" ]; then tier="hook"; advice="脚本放 $persist_dir，在 $hook 加一行脚本绝对路径"
+    else tier="none"; advice="没测到持久化手段：脚本放外置存储手动启动，或每次开机手动跑，不保证自启"
+    fi
+    if want_json "${1:-}"; then
+        printf '{"tier":"%s","uci":%s,"systemd":%s,"hook":%s,"persist_dir":%s,"free_kb":%s,"advice":"%s"}\n' \
+            "$tier" "$(json_bool "$has_uci")" "$(json_bool "$has_systemd")" \
+            "$(json_str "$hook")" "$(json_str "$persist_dir")" "${free_kb:-null}" "$(json_escape "$advice")"
+    else
+        echo "持久化档位: $tier"
+        echo "  UCI: $([ "$has_uci" = "1" ] && echo 有 || echo 无)  systemd: $([ "$has_systemd" = "1" ] && echo 有 || echo 无)  启动钩子: ${hook:-无}"
+        echo "  持久目录: ${persist_dir:-无}${free_kb:+（可用约 $((free_kb/1024))MB）}"
+        echo "建议: $advice"
+        echo "注: 检测只看当前环境，持久目录重启后是否保留请重启验证（ps | grep tailscale）。"
+    fi
+}
+
 case "$CMD" in
     help|-h|--help) usage ;;
+    detect) cmd_detect "${1:-}" ;;
     versions) cmd_versions "${1:-}" ;;
     check-update) cmd_check_update "${1:-}" ;;
     status) cmd_status "${1:-}" ;;
