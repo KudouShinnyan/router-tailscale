@@ -113,8 +113,18 @@ Edit route settings 勾选 Use as exit node 批准出口节点。
 同理，加入过就不用重复批准。出口 IP 是家里宽带的、相对稳定，
 不用频繁重登。
 
-### 4. UCI firewall include 开机自启
+装完先**验稳**：让它稳定运行至少 10 分钟，确认路由器不重启、
+内存不吃紧、出口能用，再配开机自启（下一步）。没跑稳就配
+自启，万一像全量版那样一启动就重启路由器，会变无限重启循环。
 
+### 4. 配开机自启（优先 persist 子命令）
+
+验稳后跑 `/data/tailscale-start.sh persist`：自动检测可用方案
+（systemd / UCI / 钩子 / cron）、推荐排第一可选，配前验稳、
+开机短命启动连续 3 次自动撤销自启防重启循环，细节见下面
+「其他固件的持久化分档」。`persist status` 查、`persist remove` 撤销。
+
+手动配法保留作兜底（脚本 persist 不可用或想自己掌控时）。
 不少路由器固件（实测的小米原厂固件即如此）开机还原 `/etc` 等核心目录，`/etc/rc.local`、
 `/data/auto_ssh/auto_ssh.sh` 钩子靠不住（实测 auto_ssh.sh 没被执行）。
 用 UCI 防火墙 include：UCI 配置存闪存不被还原，防火墙启动时执行
