@@ -43,6 +43,8 @@
   `GOMEMLIMIT=32MiB`（可同名环境变量覆盖）压内存。用户态出口只转发
   TCP/UDP（和 ping），微信长连是 TCP，够用。
 - 已刷 OpenWrt 的不用这套：`opkg install tailscale` 或 LuCI 插件。
+- 家里有 NAS/服务器等能跑 Docker 的机器，不用动路由器：
+  直接跑镜像当出口，见下面「Docker 版」一节。
 
 ## 流程（实测跑通）
 
@@ -133,6 +135,49 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 
 验证：`uci show firewall.tailscale`；重启路由器，正常等待启动完成，
 `ps | grep tailscale` 应有进程，日志 `/tmp/tailscale-start.log`。
+
+## Docker 版（NAS / 服务器 / 有 Docker 的软路由）
+
+家里有能跑 Docker 的机器（NAS、服务器、软路由等）时，不用在路由器上
+折腾 SSH，直接跑镜像当出口节点。镜像直接复用 Release 的
+`tailscale-small` 二进制（构建时按架构下载并校验 sha256，不重新编译），
+多架构：`linux/amd64`、`linux/arm64`、`linux/arm/v7`、`linux/386`
+（mips 没有对应 Docker 平台，继续用上面的路由器流程）。
+用户态网络，不需要 `--privileged` / `--cap-add=NET_ADMIN`。
+
+一条命令起（公开镜像，免登录拉）：
+
+```sh
+docker run -d --name router-tailscale --restart unless-stopped \
+  -v router-tailscale-data:/data \
+  ghcr.io/kudoushinnyan/router-tailscale:latest
+docker logs -f router-tailscale
+```
+
+首次运行日志里有授权链接，打开批准这台设备加入 tailnet；
+再到 Tailscale 后台 Machines 页给它 Edit exit node 批准出口节点
+（和路由器版一样，设备加入与 exit node 是两次分开的批准）。
+登录状态存 volume `/data`，重启/升级镜像不用重新授权。
+也可以用仓库里的 `docker-compose.yml`：`docker compose up -d`。
+
+环境变量与路由器脚本同名同义：`TAILSCALE_HOSTNAME=名字`、
+`ADVERTISE_EXIT_NODE=0` 关 exit node 广播、`ACCEPT_DNS=true|false`、
+`SOCKS5_ADDR` 改 SOCKS5 地址/设空关闭。SOCKS5 无认证，默认只在容器内
+监听、经这台机器的 tailnet IP:1055 使用，**不要** `-p 1055:1055`
+发布到公网或不可信局域网。可选 `TS_AUTHKEY=tskey-...` 免交互授权
+（自己保管，不要写进公开仓库/compose 提交出去）。
+
+子网路由注意：默认桥接网络下容器到不了家里局域网，
+`ADVERTISE_ROUTES=192.168.1.0/24` 广播了也转发不过去；
+要用子网路由加 `--network host`（compose 里 `network_mode: host`），
+但 host 网络下 SOCKS5 会直接绑宿主机 1055 且无认证，
+不需要就同时设 `SOCKS5_ADDR=` 关闭，或绑到可信地址。
+只当 exit node / SOCKS 出口用桥接网络就够，别开 host。
+
+升级：`docker pull ghcr.io/kudoushinnyan/router-tailscale:latest`
+后重建容器（volume 保留）；想锁版本用版本 tag，如 `:v1.106.7`。
+镜像由 GitHub Actions 在 Docker 相关文件变更、每天巡检到 Release
+新版时自动构建推送 GHCR。
 
 ## 使用方（国外机器）
 
@@ -258,7 +303,10 @@ Release 提供 `tailscale-small-arm64`、`tailscale-small-armv7`、
 - `TAILSCALE_HOSTNAME=名字`：设备显示名。
 - `SOCKS5_ADDR`：SOCKS5 地址，设空关闭（默认 `0.0.0.0:1055`）。
 
-Actions 每日查官方新版自动多架构编译发 Release。
+Actions 每日查官方新版自动多架构编译发 Release。Docker 镜像
+`ghcr.io/kudoushinnyan/router-tailscale`（amd64/arm64/arm-v7/386，
+复用 Release 二进制）由 Actions 随 Docker 文件变更与每日巡检自动推 GHCR，
+用法见「Docker 版」一节。
 
 ## 故障排查（实测踩坑）
 
