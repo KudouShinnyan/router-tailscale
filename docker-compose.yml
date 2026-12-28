@@ -11,8 +11,10 @@ services:
       # 登录状态持久化，重启/升级不用重新授权
       - router-tailscale-data:/data
     environment:
-      # 设备显示名（可选）
+      # 设备显示名（可选；不设时新装默认 ruinyan-tailscale-docker-xxxx，老安装不改名）
       # TAILSCALE_HOSTNAME: home-exit
+      # 一次性改名（可选）：auto=推荐名或填自定义名，重建容器生效一次，同值不重复改
+      # TAILSCALE_RENAME_HOSTNAME: auto
       # 广播子网路由（可选，默认关；桥接网络到不了局域网，
       # 要用子网路由改 network_mode: host，并注意下面 SOCKS5 暴露问题）
       # ADVERTISE_ROUTES: 192.168.1.0/24

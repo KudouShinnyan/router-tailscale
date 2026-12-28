@@ -136,6 +136,39 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 验证：`uci show firewall.tailscale`；重启路由器，正常等待启动完成，
 `ps | grep tailscale` 应有进程，日志 `/tmp/tailscale-start.log`。
 
+### 5. 日常管理（更新 / 选版 / 改名，不用装 RuiNyanRouter）
+
+直接安装不用加任何尾巴：无参运行就是本地没有就装最新版、装好启动，
+开机自启也是这一条。`install` 只在想选指定版本时才用。
+
+```sh
+/data/tailscale-start.sh                  # 直接装最新版并启动（本地没有就装）
+/data/tailscale-start.sh versions         # 列可装版本，标当前/最新/锁定/本机架构
+/data/tailscale-start.sh check-update     # 只查有没有新版
+/data/tailscale-start.sh update           # 更新到最新版并重启
+/data/tailscale-start.sh install v1.106.6 # 选版安装（首次装指定版）
+/data/tailscale-start.sh update v1.106.6  # 切到指定版（旧版即降级回退，会先确认）
+/data/tailscale-start.sh rename           # 改成推荐名（先预览确认）
+/data/tailscale-start.sh rename my-router # 改成自定义名
+/data/tailscale-start.sh rename back      # 改回上一个名字
+/data/tailscale-start.sh status           # 版本/运行状态/设备名
+/data/tailscale-start.sh stop             # 停（自启还在，重启会再起来）
+/data/tailscale-start.sh restart          # 重启
+```
+
+安装和更新默认都是最新版，不带版本不弹选择。显式选版会记锁定，
+开机自启和无参启动都用锁定版；`update latest` 回最新版并解除锁定
+（`RELEASE_TAG` 环境变量锁定同理，优先级更高）。更新先把新版下载
+校验（sha256/体积/可执行）全过了才停旧版替换，启动失败自动回滚
+旧版，不会把出口弄没。降级会先确认，非终端执行加 `--yes`。
+
+设备名：新装默认 `ruinyan-tailscale-router-xxxx`（xxxx 随机后缀，
+多台不撞名），一看就知道形态；老安装升级不改名，想改用上面的
+`rename`。改名只改 MagicDNS 名字，IP、登录状态、出口批准不受影响，
+用了旧名的设备记得更新。脚本本身更新不在 `update` 范围内（它更新
+的是 tailscale-small 二进制），脚本有新版重新下载覆盖即可，改过
+顶部 `MODE` 等配置的先备份再覆盖。
+
 ## Docker 版（NAS / 服务器 / 有 Docker 的软路由）
 
 家里有能跑 Docker 的机器（NAS、服务器、软路由等）时，不用在路由器上
@@ -160,6 +193,11 @@ docker logs -f router-tailscale
 登录状态存 volume `/data`，重启/升级镜像不用重新授权。
 也可以用仓库里的 `docker-compose.yml`：`docker compose up -d`。
 
+设备名新装默认 `ruinyan-tailscale-docker-xxxx`，老安装升级镜像不改名。
+想改名设一次性环境变量并重建容器：`TAILSCALE_RENAME_HOSTNAME=auto`
+改推荐名，或填自定义名；生效一次后同值不再重复改，可留在 compose 里。
+也可以 `TAILSCALE_HOSTNAME=名字` 直接指定（每次启动都按这个名）。
+
 环境变量与路由器脚本同名同义：`TAILSCALE_HOSTNAME=名字`、
 `ADVERTISE_EXIT_NODE=0` 关 exit node 广播、`ACCEPT_DNS=true|false`、
 `SOCKS5_ADDR` 改 SOCKS5 地址/设空关闭。SOCKS5 无认证，默认只在容器内
@@ -174,8 +212,11 @@ docker logs -f router-tailscale
 不需要就同时设 `SOCKS5_ADDR=` 关闭，或绑到可信地址。
 只当 exit node / SOCKS 出口用桥接网络就够，别开 host。
 
-升级：`docker pull ghcr.io/kudoushinnyan/router-tailscale:latest`
-后重建容器（volume 保留）；想锁版本用版本 tag，如 `:v1.106.7`。
+升级默认最新版：`docker pull ghcr.io/kudoushinnyan/router-tailscale:latest`
+后重建容器（volume 保留，登录状态和设备名不丢）；想选版/锁版用版本
+tag，如 `ghcr.io/kudoushinnyan/router-tailscale:v1.106.7`，可用版本在
+仓库右侧栏 Packages 页看。卸载：删容器即可，volume 默认保留，
+连登录状态一起删再删 volume。
 镜像由 GitHub Actions 在 Docker 相关文件变更、每天巡检到 Release
 新版时自动构建推送 GHCR。
 

@@ -10,13 +10,32 @@
 # 并用 GOMEMLIMIT 压住 Go 堆内存。用户态出口只转发 TCP/UDP（和 ping），
 # 微信长连是 TCP，够用。
 # 自后台：被 UCI firewall include 调用时 stdin 不是终端，前台跑会阻塞
-# 防火墙启动，所以非终端调用先后台重跑自身、父进程立即退出；
-# SSH 手动跑保持前台，登录链接直接显示在终端。
+# 防火墙启动，所以无参非终端调用先后台重跑自身、父进程立即退出；
+# SSH 手动跑保持前台，登录链接直接显示在终端。子命令始终前台。
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1 /data/tailscale-start.sh
 # 存放模式：data=/data/tailscale-bin（闪存持久，默认）/ tmp=/tmp/tailscale-bin（RAM，重启重新下载）。
 # 手动和开机自启都按这行，想用 tmp 改成 MODE="tmp"。
 MODE="data"
-if [ -z "${TAILSCALE_START_BG:-}" ] && [ -z "${TAILSCALE_START_FOREGROUND:-}" ] && [ ! -t 0 ]; then
+
+CMD="${1:-start}"
+case "$CMD" in
+    start|install|update|check-update|versions|rename|status|stop|restart|help|-h|--help) ;;
+    *) echo "unknown command: $CMD" >&2; echo "run: $0 help" >&2; exit 2 ;;
+esac
+[ $# -gt 0 ] && shift
+
+# --yes 可放在子命令参数任意位置（降级等确认跳过）
+ASSUME_YES="${ASSUME_YES:-0}"
+ARGS=""
+for a in "$@"; do
+    if [ "$a" = "--yes" ] || [ "$a" = "-y" ]; then ASSUME_YES=1; else ARGS="$ARGS
+$a"; fi
+done
+# 重新装回位置参数（参数本身不含空格：版本号/主机名）
+# shellcheck disable=SC2086
+set -- $ARGS
+
+if [ "$CMD" = "start" ] && [ -z "${TAILSCALE_START_BG:-}" ] && [ -z "${TAILSCALE_START_FOREGROUND:-}" ] && [ ! -t 0 ]; then
     case "$0" in
         *tailscale-start.sh) SELF="$0" ;;
         *) SELF="/data/tailscale-start.sh" ;;
@@ -24,41 +43,27 @@ if [ -z "${TAILSCALE_START_BG:-}" ] && [ -z "${TAILSCALE_START_FOREGROUND:-}" ] 
     ( TAILSCALE_START_BG=1 "$SELF" >>/tmp/tailscale-start.log 2>&1 </dev/null & )
     exit 0
 fi
-# 防重复：同一时间只允许一个 worker（防火墙 reload 会再次触发，
-# 手动跑也可能和自启撞上）。锁放 /tmp，重启自动清。
-LOCK_DIR="/tmp/tailscale-start.lock"
-if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-    OLD_PID=$(cat "$LOCK_DIR/pid" 2>/dev/null)
-    if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
-        echo "[tailscale-start] another instance running (pid $OLD_PID), skip"
-        exit 0
-    fi
-    rm -rf "$LOCK_DIR"
-    mkdir "$LOCK_DIR" 2>/dev/null || exit 0
-fi
-echo $$ > "$LOCK_DIR/pid"
-trap 'rm -rf "$LOCK_DIR"' EXIT
 
 case "$MODE" in
-    data) BIN_DIR="/data/tailscale-bin" ;;
-    tmp)  BIN_DIR="/tmp/tailscale-bin" ;;
+    data) BIN_DIR="${TAILSCALE_BIN_DIR:-/data/tailscale-bin}" ;;
+    tmp)  BIN_DIR="${TAILSCALE_BIN_DIR:-/tmp/tailscale-bin}" ;;
     *) echo "unknown MODE: $MODE (data|tmp)" >&2; exit 1 ;;
 esac
-STATE_DIR="/data/tailscale"
-SOCKET="/tmp/tailscaled.sock"
-LOG="/tmp/tailscale-start.log"
-# 默认拉 latest（Actions 跟随官方新版自动发 Release）；RELEASE_TAG 可锁定版本，
-# 如 RELEASE_TAG=router-tailscale-v1.106.6
-if [ -n "${RELEASE_TAG:-}" ]; then
-    GH_URL="https://github.com/KudouShinnyan/router-tailscale/releases/download/$RELEASE_TAG"
-else
-    GH_URL="https://github.com/KudouShinnyan/router-tailscale/releases/latest/download"
-fi
+STATE_DIR="${TAILSCALE_STATE_DIR:-/data/tailscale}"
+SOCKET="${TAILSCALE_SOCKET:-/tmp/tailscaled.sock}"
+LOG="${TAILSCALE_LOG:-/tmp/tailscale-start.log}"
+DAEMON="$BIN_DIR/tailscale-small"
+CLI="$BIN_DIR/tailscale"
+VERSION_FILE="$STATE_DIR/version"
+PIN_FILE="$STATE_DIR/pinned-version"
+HOSTNAME_FILE="$STATE_DIR/hostname"
+HOSTNAME_PENDING="$STATE_DIR/hostname.pending"
+HOSTNAME_PREV="$STATE_DIR/hostname.prev"
+PID_FILE="$STATE_DIR/daemon.pid"
+
 # 下载源逐个尝试：直连 GitHub 不通就换镜像，哪个能用用哪个
 MIRRORS="${MIRRORS:-DIRECT https://mirror.ghproxy.com/ https://gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/}"
-# sha256 校验：拉 Release 附带的对应架构 .sha256；SMALL_SHA256 环境变量可强制指定
-SMALL_SHA256="${SMALL_SHA256:-}"
-EMBEDDED_SHA256=""  # 多架构后以 Release 附带 sha256 为准，不再内置单包值
+RELEASES_API="${RELEASES_API:-https://api.github.com/repos/KudouShinnyan/router-tailscale/releases?per_page=10}"
 # SOCKS5 代理（保留 outboundproxy）：使用方连路由器 tailnet IP:1055
 # 经家里宽带出去。SOCKS5_ADDR 环境变量可改地址，设空关闭。
 SOCKS5_ADDR="${SOCKS5_ADDR:-0.0.0.0:1055}"
@@ -69,7 +74,39 @@ ADVERTISE_EXIT_NODE="${ADVERTISE_EXIT_NODE:-1}"
 ACCEPT_DNS="${ACCEPT_DNS:-}"
 HOSTNAME_ARG="${TAILSCALE_HOSTNAME:-}"
 
-log() { echo "[tailscale-start] $*" >> "$LOG"; echo "[tailscale-start] $*"; }
+log() { echo "[tailscale-start] $*" >> "$LOG" 2>/dev/null; echo "[tailscale-start] $*"; }
+usage() {
+    cat <<EOF
+用法: $0 [命令] [版本]
+  (无参) / start          直接装最新版并启动（本地没有就装；开机自启走这个）
+  install [版本]          选版安装才用，如 install v1.106.6；不带版本等同无参
+  update [版本]           更新并重启，默认最新版；带旧版本即降级回退
+  check-update            只查有没有新版，不动现有服务
+  versions                列出可装版本（标当前/最新/锁定/本机架构）
+  rename [auto|back|名字] 改设备名，默认 auto=ruinyan-tailscale-router-xxxx
+  status                  看版本、运行状态、设备名
+  stop / restart          停 / 重启
+  help                    本说明
+版本可写 v1.106.6、1.106.6 或 router-tailscale-v1.106.6。
+降级等确认可加 --yes 跳过。RELEASE_TAG 环境变量仍可锁定版本。
+EOF
+}
+
+acquire_lock() {
+    LOCK_DIR="/tmp/tailscale-start.lock"
+    if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+        OLD_PID=$(cat "$LOCK_DIR/pid" 2>/dev/null)
+        if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+            echo "[tailscale-start] another instance running (pid $OLD_PID), skip"
+            exit 0
+        fi
+        rm -rf "$LOCK_DIR"
+        mkdir "$LOCK_DIR" 2>/dev/null || exit 0
+    fi
+    echo $$ > "$LOCK_DIR/pid"
+    trap 'rm -rf "$LOCK_DIR"' EXIT
+}
+
 detect_arch() {
     m=$(uname -m 2>/dev/null || echo unknown)
     endian=$(printf '\001\002' | od -An -tu2 2>/dev/null | tr -d ' ')
@@ -86,19 +123,54 @@ detect_arch() {
         *) log "unsupported arch: uname=$m libc=$libc, no package, abort"; return 1 ;;
     esac
     ASSET="tailscale-small-$ARCH"
-    log "detected uname=$m libc=$libc endian=$endian -> package $ASSET"
 }
-mkdir -p "$BIN_DIR" "$STATE_DIR"
-DAEMON="$BIN_DIR/tailscale-small"
-CLI="$BIN_DIR/tailscale"
 
-# 已在运行就不重复启动
-if [ -x "$CLI" ] && "$CLI" --socket="$SOCKET" status >/dev/null 2>&1; then
-    log "already running, skip"; exit 0
-fi
-if pidof tailscale-small >/dev/null 2>&1; then
-    log "tailscale-small process exists, skip"; exit 0
-fi
+# 版本号归一：latest / v1.106.6 / 1.106.6 / router-tailscale-v1.106.6
+normalize_version() {
+    v="$1"
+    case "$v" in
+        ""|latest) echo "latest"; return 0 ;;
+        router-tailscale-v*) v="${v#router-tailscale-}" ;;
+        v*) ;;
+        [0-9]*) v="v$v" ;;
+        *) return 1 ;;
+    esac
+    case "$v" in
+        v[0-9]*.[0-9]*.[0-9]*) ;;
+        *) return 1 ;;
+    esac
+    rest="${v#v}"
+    case "$rest" in *[!0-9.]*) return 1 ;; esac
+    echo "$v"
+}
+# 返回 0 表示 $1 < $2
+version_lt() {
+    a="${1#v}"; b="${2#v}"
+    [ "$a" = "$b" ] && return 1
+    awk -v a="$a" -v b="$b" 'BEGIN{
+        na=split(a,x,"."); nb=split(b,y,".");
+        for(i=1;i<=3;i++){ if(x[i]+0<y[i]+0) exit 0; if(x[i]+0>y[i]+0) exit 1 }
+        exit 1 }'
+}
+binary_version() {
+    [ -x "$DAEMON" ] || return 1
+    "$DAEMON" --version 2>/dev/null | sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/v\1/p' | head -n 1
+}
+current_version() {
+    if [ -f "$VERSION_FILE" ]; then cat "$VERSION_FILE"; return 0; fi
+    binary_version
+}
+pinned_version() {
+    if [ -n "${RELEASE_TAG:-}" ]; then normalize_version "$RELEASE_TAG"; return 0; fi
+    [ -f "$PIN_FILE" ] && cat "$PIN_FILE"
+}
+release_base() {
+    if [ "$1" = "latest" ]; then
+        echo "https://github.com/KudouShinnyan/router-tailscale/releases/latest/download"
+    else
+        echo "https://github.com/KudouShinnyan/router-tailscale/releases/download/router-tailscale-$1"
+    fi
+}
 
 fetch() {
     if command -v curl >/dev/null 2>&1; then
@@ -107,144 +179,500 @@ fetch() {
         wget -T 30 -O "$2" "$1" 2>>"$LOG"
     fi
 }
-
-fetch_sha256() {
-    # 从同一 Release 拉 $ASSET.sha256，逐个镜像试，输出 64 位十六进制
+# 经镜像逐个试拉一个 URL 到文件
+fetch_mirrored() {
+    url="$1"; dest="$2"
     for prefix in $MIRRORS; do
-        if [ "$prefix" = "DIRECT" ]; then url="${GH_URL}/${ASSET}.sha256"; else url="${prefix}${GH_URL}/${ASSET}.sha256"; fi
-        rm -f "$DAEMON.sha256.tmp"
-        fetch "$url" "$DAEMON.sha256.tmp" || continue
-        got=$(cut -d' ' -f1 < "$DAEMON.sha256.tmp" 2>/dev/null)
-        rm -f "$DAEMON.sha256.tmp"
-        case "$got" in
-            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
-                [ "${#got}" -eq 64 ] && { echo "$got"; return 0; } ;;
-        esac
+        if [ "$prefix" = "DIRECT" ]; then u="$url"; else u="${prefix}${url}"; fi
+        rm -f "$dest"
+        fetch "$u" "$dest" && [ -s "$dest" ] && return 0
     done
+    rm -f "$dest"
     return 1
 }
+fetch_sha256() {
+    base=$(release_base "$1")
+    tmp="$BIN_DIR/.sha256.tmp.$$"
+    mkdir -p "$BIN_DIR"
+    if fetch_mirrored "${base}/${ASSET}.sha256" "$tmp"; then
+        got=$(cut -d' ' -f1 < "$tmp" 2>/dev/null)
+        rm -f "$tmp"
+        [ "${#got}" -eq 64 ] && { echo "$got"; return 0; }
+    fi
+    rm -f "$tmp"
+    return 1
+}
+# 版本列表：每行 "vX.Y.Z arch1,arch2,..."，新到旧
+fetch_versions() {
+    tmp="/tmp/tailscale-versions.$$.json"
+    fetch_mirrored "$RELEASES_API" "$tmp" || return 1
+    awk 'BEGIN{RS=","}
+        /"tag_name":"router-tailscale-v/ {
+            if (ver != "") print ver, archs
+            line=$0; sub(/.*"tag_name":"router-tailscale-/,"",line); sub(/".*/,"",line)
+            ver=line; archs=""
+            next
+        }
+        /"name":"tailscale-small-/ {
+            line=$0; sub(/.*"name":"tailscale-small-/,"",line); sub(/".*/,"",line)
+            if (line !~ /\.sha256$/ && ver != "") archs = archs (archs==""?"":",") line
+        }
+        END{ if (ver != "") print ver, archs }' "$tmp"
+    rc=$?
+    rm -f "$tmp"
+    return $rc
+}
+latest_version() {
+    fetch_versions 2>/dev/null | head -n 1 | cut -d' ' -f1
+}
 
-download_small() {
-    # 先定目标 sha256：环境变量 > Release 附带文件
-    if [ -z "$SMALL_SHA256" ]; then
-        SMALL_SHA256=$(fetch_sha256) || { [ "$ARCH" = "arm64" ] && SMALL_SHA256="$EMBEDDED_SHA256" || SMALL_SHA256=""; }
-    fi
-    # /data 里的文件重启还在，已有、能执行且 sha256 对得上就跳过下载；
-    # sha 对不上说明是旧版，重新下载覆盖（换版本自动更新）
-    if [ "$MODE" = "data" ] && [ -x "$DAEMON" ] && "$DAEMON" --version >/dev/null 2>&1; then
-        if [ -z "$SMALL_SHA256" ] || ! command -v sha256sum >/dev/null 2>&1; then
-            log "tailscale-small exists in /data, skip download"; return 0
-        fi
-        got=$(sha256sum "$DAEMON" | cut -d' ' -f1)
-        if [ "$got" = "$SMALL_SHA256" ]; then
-            log "tailscale-small exists in /data, skip download"; return 0
-        fi
-        log "tailscale-small in /data is outdated (sha256 mismatch), re-download"
-    fi
+# 下载指定版本到目标文件并校验（sha256/体积/可执行），不动现有二进制
+download_to() {
+    ver="$1"; dest="$2"
+    base=$(release_base "$ver")
+    want=$(fetch_sha256 "$ver") || want=""
+    if [ -n "${SMALL_SHA256:-}" ]; then want="$SMALL_SHA256"; fi
     round=1
     while [ "$round" -le 2 ]; do
         for prefix in $MIRRORS; do
-            if [ "$prefix" = "DIRECT" ]; then url="${GH_URL}/${ASSET}"; else url="${prefix}${GH_URL}/${ASSET}"; fi
-            log "downloading $ASSET from $prefix (round $round)"
-            rm -f "$DAEMON.tmp"
-            fetch "$url" "$DAEMON.tmp" || { log "fetch failed, next source"; continue; }
-            size=$(wc -c < "$DAEMON.tmp" 2>/dev/null || echo 0)
+            if [ "$prefix" = "DIRECT" ]; then url="${base}/${ASSET}"; else url="${prefix}${base}/${ASSET}"; fi
+            log "downloading $ASSET ($ver) from $prefix (round $round)"
+            rm -f "$dest"
+            fetch "$url" "$dest" || { log "fetch failed, next source"; continue; }
+            size=$(wc -c < "$dest" 2>/dev/null || echo 0)
             if [ "$size" -le 1000000 ]; then log "too small ($size bytes), next source"; continue; fi
-            if [ -n "$SMALL_SHA256" ] && command -v sha256sum >/dev/null 2>&1; then
-                got=$(sha256sum "$DAEMON.tmp" | cut -d' ' -f1)
-                if [ "$got" != "$SMALL_SHA256" ]; then log "sha256 mismatch, next source"; continue; fi
+            if [ -n "$want" ] && command -v sha256sum >/dev/null 2>&1; then
+                got=$(sha256sum "$dest" | cut -d' ' -f1)
+                if [ "$got" != "$want" ]; then log "sha256 mismatch, next source"; continue; fi
             fi
-            chmod +x "$DAEMON.tmp"
-            if ! "$DAEMON.tmp" --version >/dev/null 2>&1; then log "not executable, next source"; continue; fi
-            [ -f "$DAEMON" ] && cp "$DAEMON" "$DAEMON.bak"
-            mv "$DAEMON.tmp" "$DAEMON"
-            if ! "$DAEMON" --version >/dev/null 2>&1; then
-                log "new binary failed --version, rollback"
-                [ -f "$DAEMON.bak" ] && mv "$DAEMON.bak" "$DAEMON"
-                return 1
-            fi
-            log "tailscale-small ok ($size bytes, via $prefix, sha256 verified)"
+            chmod +x "$dest"
+            if ! "$dest" --version >/dev/null 2>&1; then log "not executable, next source"; continue; fi
+            log "tailscale-small $ver ok ($size bytes, via $prefix, sha256 verified)"
             return 0
         done
         round=$((round+1)); sleep 5
     done
-    rm -f "$DAEMON.tmp"
+    rm -f "$dest"
     log "tailscale-small download failed from all sources"
     return 1
 }
 
-# 等网络就绪（开机时 WAN 可能还没拨上）
-i=0
-while [ "$i" -lt 30 ]; do
-    ping -c1 -W2 223.5.5.5 >/dev/null 2>&1 && break
-    i=$((i+1)); sleep 2
-done
-
-detect_arch || exit 1
-download_small || exit 1
-ln -sf "$DAEMON" "$CLI"
-
-# 探测二进制带不带 SOCKS5（旧版裁掉了 outboundproxy 就不加参数）
-SOCKS_ARG=""
-if [ -n "$SOCKS5_ADDR" ] && "$DAEMON" --help 2>&1 | grep -q "socks5-server"; then
-    SOCKS_ARG="--socks5-server=$SOCKS5_ADDR"
-fi
-log "starting tailscaled (userspace-networking, GOMEMLIMIT=${GOMEMLIMIT:-32MiB}${SOCKS_ARG:+, socks5=$SOCKS5_ADDR})"
-GOMEMLIMIT="${GOMEMLIMIT:-32MiB}" GOGC="${GOGC:-50}" \
-    "$DAEMON" --tun=userspace-networking $SOCKS_ARG \
-    --state="$STATE_DIR/state" --socket="$SOCKET" >>"$LOG" 2>&1 &
-
-i=0
-while [ "$i" -lt 30 ]; do
-    [ -S "$SOCKET" ] && break
-    i=$((i+1)); sleep 1
-done
-[ -S "$SOCKET" ] || { log "socket not ready"; exit 1; }
-
-# 登录官方控制面。首次运行 up 会卡住等授权、链接只进日志，
-# 所以后台跑 up 并轮询本次新增日志，把链接打印到终端。
-LOG_LINES_BEFORE=$(wc -l < "$LOG" 2>/dev/null || echo 0)
-extract_auth_url() {
-    tail -n "+$((LOG_LINES_BEFORE + 1))" "$LOG" 2>/dev/null | \
-        sed -n 's/.*\(https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9_-]*\).*/\1/p' | tail -n 1
+is_running() {
+    if [ -x "$CLI" ] && "$CLI" --socket="$SOCKET" status >/dev/null 2>&1; then return 0; fi
+    pidof tailscale-small >/dev/null 2>&1
 }
-UP_ARGS=""
-[ "$ADVERTISE_EXIT_NODE" = "1" ] && UP_ARGS="$UP_ARGS --advertise-exit-node"
-[ -n "$ADVERTISE_ROUTES" ] && UP_ARGS="$UP_ARGS --advertise-routes=$ADVERTISE_ROUTES"
-[ -n "$ACCEPT_DNS" ] && UP_ARGS="$UP_ARGS --accept-dns=$ACCEPT_DNS"
-[ -n "$HOSTNAME_ARG" ] && UP_ARGS="$UP_ARGS --hostname=$HOSTNAME_ARG"
-log "tailscale up$UP_ARGS"
-# shellcheck disable=SC2086
-"$CLI" --socket="$SOCKET" up $UP_ARGS >>"$LOG" 2>&1 &
-UP_PID=$!
-PRINTED_URL=""
-WAIT_TICKS=0
-while kill -0 "$UP_PID" 2>/dev/null; do
-    AUTH_URL=$(extract_auth_url)
-    if [ -n "$AUTH_URL" ] && [ "$AUTH_URL" != "$PRINTED_URL" ]; then
-        PRINTED_URL="$AUTH_URL"
-        echo ""
-        echo "========================================"
-        echo "请打开下面链接授权登录 Tailscale："
-        echo "$AUTH_URL"
-        echo "授权完成后脚本会自动继续，请勿关闭终端。"
-        echo "========================================"
-        echo ""
+stop_daemon() {
+    stopped=0
+    if [ -f "$PID_FILE" ]; then
+        p=$(cat "$PID_FILE" 2>/dev/null)
+        if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then kill "$p" 2>/dev/null; stopped=1; fi
     fi
-    WAIT_TICKS=$((WAIT_TICKS + 1))
-    if [ -n "$PRINTED_URL" ] && [ $((WAIT_TICKS % 30)) -eq 0 ]; then
-        echo "[tailscale-start] 等待授权中……链接：$PRINTED_URL"
+    for p in $(pidof tailscale-small 2>/dev/null); do
+        kill "$p" 2>/dev/null; stopped=1
+    done
+    i=0
+    while [ "$i" -lt 10 ]; do
+        pidof tailscale-small >/dev/null 2>&1 || break
+        # pid 文件里的进程可能不在 pidof 结果里（桩/改名），一并等
+        if [ -f "$PID_FILE" ]; then
+            p=$(cat "$PID_FILE" 2>/dev/null)
+            [ -n "$p" ] && kill -0 "$p" 2>/dev/null || break
+        else
+            break
+        fi
+        i=$((i+1)); sleep 1
+    done
+    rm -f "$PID_FILE" "$SOCKET"
+    [ "$stopped" = "1" ] && log "tailscaled stopped"
+    return 0
+}
+
+confirm() {
+    [ "$ASSUME_YES" = "1" ] && return 0
+    if [ -t 0 ]; then
+        printf '%s [y/N] ' "$1"
+        read -r ans
+        case "$ans" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
     fi
-    sleep 2
-done
-wait "$UP_PID"; UP_RC=$?
-if [ -z "$PRINTED_URL" ]; then
-    AUTH_URL=$(extract_auth_url)
-    if [ -n "$AUTH_URL" ]; then
-        echo ""; echo "请打开下面链接授权登录 Tailscale："; echo "$AUTH_URL"; echo ""
+    echo "$1（非终端未确认，加 --yes 执行）" >&2
+    return 1
+}
+
+random_suffix() {
+    s=$(od -An -N2 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+    [ -n "$s" ] || s=$(printf '%04x' $(( ($$ + $(date +%s 2>/dev/null || echo 0)) % 65536 )))
+    echo "$s"
+}
+valid_hostname() {
+    h="$1"
+    [ "${#h}" -ge 1 ] && [ "${#h}" -le 63 ] || return 1
+    case "$h" in -*|*-) return 1 ;; *[!a-z0-9-]*) return 1 ;; esac
+    return 0
+}
+current_hostname() {
+    if [ -x "$CLI" ]; then
+        h=$("$CLI" --socket="$SOCKET" status --json 2>/dev/null | sed -n 's/.*"HostName":"\([^"]*\)".*/\1/p' | head -n 1)
+        [ -n "$h" ] && { echo "$h"; return 0; }
     fi
-fi
-if [ "$UP_RC" -ne 0 ]; then
-    log "tailscale up failed (rc=$UP_RC), see $LOG"; exit "$UP_RC"
-fi
-log "done"
+    [ -f "$HOSTNAME_FILE" ] && cat "$HOSTNAME_FILE"
+}
+
+# 启动前决定这次 up 带不带 --hostname：
+# 环境变量指定 > 改名待生效 > 首次安装生成推荐名 > 老安装不带（不改名）
+decide_hostname() {
+    UP_HOSTNAME=""
+    if [ -n "$HOSTNAME_ARG" ]; then
+        UP_HOSTNAME=$(echo "$HOSTNAME_ARG" | tr 'A-Z' 'a-z')
+        return 0
+    fi
+    if [ -f "$HOSTNAME_PENDING" ]; then
+        UP_HOSTNAME=$(cat "$HOSTNAME_PENDING")
+        return 0
+    fi
+    if [ ! -f "$STATE_DIR/state" ] && [ ! -f "$HOSTNAME_FILE" ]; then
+        UP_HOSTNAME="ruinyan-tailscale-router-$(random_suffix)"
+        mkdir -p "$STATE_DIR"
+        echo "$UP_HOSTNAME" > "$HOSTNAME_PENDING"
+        log "first install, device name: $UP_HOSTNAME"
+    fi
+}
+build_up_args() {
+    UP_ARGS=""
+    [ "$ADVERTISE_EXIT_NODE" = "1" ] && UP_ARGS="$UP_ARGS --advertise-exit-node"
+    [ -n "$ADVERTISE_ROUTES" ] && UP_ARGS="$UP_ARGS --advertise-routes=$ADVERTISE_ROUTES"
+    [ -n "$ACCEPT_DNS" ] && UP_ARGS="$UP_ARGS --accept-dns=$ACCEPT_DNS"
+    [ -n "${1:-}" ] && UP_ARGS="$UP_ARGS --hostname=$1"
+}
+
+wait_network() {
+    i=0
+    while [ "$i" -lt 30 ]; do
+        ping -c1 -W2 223.5.5.5 >/dev/null 2>&1 && break
+        i=$((i+1)); sleep 2
+    done
+}
+
+# 确保二进制就位：缺失下载；锁定/选版与当前不一致换版；
+# 跟随最新版且不在运行时比对 sha256，有新版顺带更新（原有行为）。
+# 网络拉不到时已有二进制照常启动，不因查更新失败起不来。
+ensure_binary() {
+    mkdir -p "$BIN_DIR" "$STATE_DIR"
+    # 换版流程里重启时不再按锁定版本二次换版（锁定文件在换版成功后才更新）
+    if [ "${IN_SWITCH:-0}" = "1" ]; then ln -sf "$DAEMON" "$CLI"; return 0; fi
+    desired=$(pinned_version)
+    [ -n "$desired" ] || desired="latest"
+    cur=$(current_version)
+    if [ ! -x "$DAEMON" ]; then
+        wait_network
+        download_to "$desired" "$DAEMON" || return 1
+        ln -sf "$DAEMON" "$CLI"
+        [ "$desired" != "latest" ] && echo "$desired" > "$VERSION_FILE"
+        [ "$desired" = "latest" ] && { lv=$(latest_version); [ -n "$lv" ] && echo "$lv" > "$VERSION_FILE"; }
+        return 0
+    fi
+    ln -sf "$DAEMON" "$CLI"
+    if [ "$desired" != "latest" ]; then
+        if [ "$cur" != "$desired" ]; then
+            log "pinned $desired but current ${cur:-unknown}, switching"
+            switch_version "$desired" 0 || return 1
+        fi
+        return 0
+    fi
+    # 跟随最新版：sha256 对不上才换，拉不到 sha 就用现有的
+    want=$(fetch_sha256 latest) || want=""
+    if [ -n "$want" ] && command -v sha256sum >/dev/null 2>&1; then
+        got=$(sha256sum "$DAEMON" | cut -d' ' -f1)
+        if [ "$got" != "$want" ]; then
+            log "newer tailscale-small available, updating before start"
+            switch_version latest 0 || log "update failed, start with existing binary"
+        fi
+    fi
+    return 0
+}
+
+start_service() {
+    if is_running; then
+        log "already running, skip"
+        return 0
+    fi
+    detect_arch || return 1
+    ensure_binary || return 1
+    decide_hostname
+    SOCKS_ARG=""
+    if [ -n "$SOCKS5_ADDR" ] && "$DAEMON" --help 2>&1 | grep -q "socks5-server"; then
+        SOCKS_ARG="--socks5-server=$SOCKS5_ADDR"
+    fi
+    log "starting tailscaled (userspace-networking, GOMEMLIMIT=${GOMEMLIMIT:-32MiB}${SOCKS_ARG:+, socks5=$SOCKS5_ADDR})"
+    # shellcheck disable=SC2086
+    GOMEMLIMIT="${GOMEMLIMIT:-32MiB}" GOGC="${GOGC:-50}" \
+        "$DAEMON" --tun=userspace-networking $SOCKS_ARG \
+        --state="$STATE_DIR/state" --socket="$SOCKET" >>"$LOG" 2>&1 &
+    echo $! > "$PID_FILE"
+    i=0
+    while [ "$i" -lt 30 ]; do
+        [ -S "$SOCKET" ] && break
+        i=$((i+1)); sleep 1
+    done
+    [ -S "$SOCKET" ] || { log "socket not ready"; return 1; }
+
+    # 登录官方控制面。首次运行 up 会卡住等授权、链接只进日志，
+    # 所以后台跑 up 并轮询本次新增日志，把链接打印到终端。
+    LOG_LINES_BEFORE=$(wc -l < "$LOG" 2>/dev/null || echo 0)
+    build_up_args "$UP_HOSTNAME"
+    log "tailscale up$UP_ARGS"
+    # shellcheck disable=SC2086
+    "$CLI" --socket="$SOCKET" up $UP_ARGS >>"$LOG" 2>&1 &
+    UP_PID=$!
+    PRINTED_URL=""
+    WAIT_TICKS=0
+    while kill -0 "$UP_PID" 2>/dev/null; do
+        AUTH_URL=$(tail -n "+$((LOG_LINES_BEFORE + 1))" "$LOG" 2>/dev/null | \
+            sed -n 's/.*\(https:\/\/login\.tailscale\.com\/a\/[A-Za-z0-9_-]*\).*/\1/p' | tail -n 1)
+        if [ -n "$AUTH_URL" ] && [ "$AUTH_URL" != "$PRINTED_URL" ]; then
+            PRINTED_URL="$AUTH_URL"
+            echo ""
+            echo "========================================"
+            echo "请打开下面链接授权登录 Tailscale："
+            echo "$AUTH_URL"
+            echo "授权完成后脚本会自动继续，请勿关闭终端。"
+            echo "========================================"
+            echo ""
+        fi
+        WAIT_TICKS=$((WAIT_TICKS + 1))
+        if [ -n "$PRINTED_URL" ] && [ $((WAIT_TICKS % 30)) -eq 0 ]; then
+            echo "[tailscale-start] 等待授权中……链接：$PRINTED_URL"
+        fi
+        sleep 2
+    done
+    wait "$UP_PID"; UP_RC=$?
+    if [ "$UP_RC" -ne 0 ]; then
+        log "tailscale up failed (rc=$UP_RC), see $LOG"
+        return "$UP_RC"
+    fi
+    # 改名/首装名生效后落档，之后启动不再强制传名（后台改名不被改回）
+    if [ -f "$HOSTNAME_PENDING" ]; then
+        mv "$HOSTNAME_PENDING" "$HOSTNAME_FILE"
+    elif [ -n "$HOSTNAME_ARG" ]; then
+        echo "$UP_HOSTNAME" > "$HOSTNAME_FILE"
+    fi
+    log "done"
+    return 0
+}
+
+# 换版：先下载校验，再停旧、备份、替换、按原运行状态重启；失败回滚。
+# $1=目标版本(latest或vX.Y.Z) $2=1 时即使没在运行也启动（install 用）
+switch_version() {
+    IN_SWITCH=1
+    target="$1"; start_after="${2:-0}"
+    detect_arch || return 1
+    mkdir -p "$BIN_DIR" "$STATE_DIR"
+    cur=$(current_version)
+    resolved="$target"
+    if [ "$target" = "latest" ]; then
+        resolved=$(latest_version)
+        [ -n "$resolved" ] || resolved="latest"
+    fi
+    if [ -x "$DAEMON" ] && [ "$resolved" != "latest" ] && [ "$cur" = "$resolved" ]; then
+        echo "已经是 $resolved，不用换。"
+        ln -sf "$DAEMON" "$CLI"
+        if [ "$start_after" = "1" ]; then start_service; return $?; fi
+        return 0
+    fi
+    if [ -n "$cur" ] && [ "$resolved" != "latest" ] && version_lt "$resolved" "$cur"; then
+        confirm "目标 $resolved 比当前 $cur 旧，这是降级回退，继续？" || { echo "已取消。"; return 1; }
+    fi
+    new_bin="$BIN_DIR/.tailscale-small.new.$$"
+    download_to "$target" "$new_bin" || return 1
+    new_ver=$("$new_bin" --version 2>/dev/null | sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/v\1/p' | head -n 1)
+    [ -n "$new_ver" ] || new_ver="$resolved"
+    was_running=0
+    is_running && was_running=1
+    prev_ver="$cur"
+    [ -f "$DAEMON" ] && cp "$DAEMON" "$DAEMON.bak"
+    [ "$was_running" = "1" ] && stop_daemon
+    mv "$new_bin" "$DAEMON"
+    chmod +x "$DAEMON"
+    ln -sf "$DAEMON" "$CLI"
+    if [ "$was_running" = "1" ] || [ "$start_after" = "1" ]; then
+        if start_service; then
+            echo "$new_ver" > "$VERSION_FILE"
+            echo "已切换到 $new_ver。"
+            return 0
+        fi
+        log "new version failed to start, rolling back to ${prev_ver:-previous}"
+        stop_daemon
+        if [ -f "$DAEMON.bak" ]; then
+            mv "$DAEMON.bak" "$DAEMON"
+            chmod +x "$DAEMON"
+            ln -sf "$DAEMON" "$CLI"
+            start_service || log "rollback start also failed, see $LOG"
+        fi
+        echo "新版启动失败，已回滚到 ${prev_ver:-旧版}。" >&2
+        return 1
+    fi
+    echo "$new_ver" > "$VERSION_FILE"
+    echo "已切换到 $new_ver（服务原本没在运行，未启动）。"
+    return 0
+}
+
+cmd_versions() {
+    detect_arch || return 1
+    cur=$(current_version)
+    pin=$(pinned_version)
+    list=$(fetch_versions) || { echo "拉不到版本列表（网络/镜像不通），可直接 update vX.Y.Z 指定版本。" >&2; return 1; }
+    [ -n "$list" ] || { echo "版本列表为空。" >&2; return 1; }
+    echo "可装版本（本机架构 $ARCH，默认装最新版）："
+    first=1
+    echo "$list" | while read -r ver archs; do
+        marks=""
+        [ "$first" = "1" ] && marks="$marks 最新"
+        [ "$ver" = "$cur" ] && marks="$marks 当前"
+        [ "$ver" = "$pin" ] && marks="$marks 锁定"
+        case ",$archs," in
+            *",$ARCH,"*) avail="" ;;
+            *) avail="（无 $ARCH 包，不可装）" ;;
+        esac
+        echo "  $ver$marks$avail"
+        first=0
+    done
+}
+
+cmd_check_update() {
+    detect_arch || return 1
+    cur=$(current_version)
+    pin=$(pinned_version)
+    latest=$(latest_version)
+    if [ -z "$latest" ]; then
+        # 列表拉不到时退而比对 latest 的 sha256
+        want=$(fetch_sha256 latest) || want=""
+        if [ -n "$want" ] && [ -x "$DAEMON" ] && command -v sha256sum >/dev/null 2>&1; then
+            got=$(sha256sum "$DAEMON" | cut -d' ' -f1)
+            if [ "$got" = "$want" ]; then echo "当前 ${cur:-未知}，已是最新版。"; return 0; fi
+            echo "当前 ${cur:-未知}，有新版可更新（版本号拉取失败）：$0 update"
+            return 0
+        fi
+        echo "查不到最新版（网络/镜像不通），当前 ${cur:-未安装}。" >&2
+        return 1
+    fi
+    echo "当前版本：${cur:-未安装}"
+    echo "最新版本：$latest"
+    [ -n "$pin" ] && echo "已锁定：$pin（update 不带版本仍跟随锁定，update latest 解除）"
+    if [ "$cur" = "$latest" ]; then
+        echo "已是最新版。"
+    elif [ -n "$cur" ] && version_lt "$latest" "$cur"; then
+        echo "当前比最新版还新（可能是测试版），不自动降级。"
+    else
+        echo "可更新：$0 update"
+    fi
+}
+
+cmd_install_update() {
+    target=$(normalize_version "${1:-latest}") || { echo "版本号格式不对：${1:-}（如 v1.106.6）" >&2; return 2; }
+    # 显式选版记锁定，选 latest 解除锁定；RELEASE_TAG 环境变量优先于锁定文件
+    if switch_version "$target" 1; then
+        if [ "$target" = "latest" ]; then
+            rm -f "$PIN_FILE"
+        else
+            mkdir -p "$STATE_DIR"
+            echo "$target" > "$PIN_FILE"
+            echo "已锁定 $target，开机自启和无参启动都用这个版本；update latest 解除锁定。"
+        fi
+        return 0
+    fi
+    return 1
+}
+
+cmd_rename() {
+    mkdir -p "$STATE_DIR"
+    arg="${1:-auto}"
+    old=$(current_hostname)
+    case "$arg" in
+        auto)
+            suffix=""
+            if [ -f "$HOSTNAME_FILE" ]; then
+                suffix=$(sed -n 's/^ruinyan-tailscale-router-\([0-9a-f]*\)$/\1/p' "$HOSTNAME_FILE")
+            fi
+            [ -n "$suffix" ] || suffix=$(random_suffix)
+            new="ruinyan-tailscale-router-$suffix"
+            ;;
+        back)
+            [ -f "$HOSTNAME_PREV" ] || { echo "没有记录的旧名字，改不回去。" >&2; return 1; }
+            new=$(cat "$HOSTNAME_PREV")
+            ;;
+        *)
+            new=$(echo "$arg" | tr 'A-Z' 'a-z')
+            ;;
+    esac
+    valid_hostname "$new" || { echo "名字不合法：$new（小写字母/数字/连字符，不以连字符开头结尾，≤63）" >&2; return 2; }
+    if [ "$new" = "$old" ]; then echo "已经是这个名字：$new"; return 0; fi
+    echo "设备名：${old:-未知} -> $new"
+    echo "提醒：MagicDNS 名字会变，用了旧名的设备要更新；IP、登录状态、出口批准不受影响。"
+    if [ -z "${1:-}" ]; then
+        confirm "改成推荐名？" || { echo "已取消。"; return 1; }
+    fi
+    if is_running && [ -x "$CLI" ]; then
+        if "$CLI" --socket="$SOCKET" set --help 2>&1 | grep -q "hostname"; then
+            "$CLI" --socket="$SOCKET" set --hostname="$new" >>"$LOG" 2>&1 || { echo "改名失败，见 $LOG" >&2; return 1; }
+        else
+            build_up_args "$new"
+            # shellcheck disable=SC2086
+            "$CLI" --socket="$SOCKET" up $UP_ARGS >>"$LOG" 2>&1 || { echo "改名失败，见 $LOG" >&2; return 1; }
+        fi
+        [ -n "$old" ] && echo "$old" > "$HOSTNAME_PREV"
+        echo "$new" > "$HOSTNAME_FILE"
+        rm -f "$HOSTNAME_PENDING"
+        echo "已改名：$new（rename back 可改回）"
+    else
+        [ -n "$old" ] && echo "$old" > "$HOSTNAME_PREV"
+        echo "$new" > "$HOSTNAME_PENDING"
+        echo "服务没在运行，已记下新名字，下次启动生效：$new"
+    fi
+}
+
+cmd_status() {
+    cur=$(current_version)
+    pin=$(pinned_version)
+    echo "版本：${cur:-未安装}$([ -n "$pin" ] && echo "（锁定 $pin）")"
+    echo "存放：$BIN_DIR（MODE=$MODE） 状态：$STATE_DIR"
+    if is_running; then
+        echo "运行：运行中"
+        [ -x "$CLI" ] && "$CLI" --socket="$SOCKET" status 2>/dev/null | head -n 5
+    else
+        echo "运行：未运行"
+    fi
+    h=$(current_hostname)
+    [ -n "$h" ] && echo "设备名：$h"
+    [ -f "$HOSTNAME_PENDING" ] && echo "待生效新名：$(cat "$HOSTNAME_PENDING")"
+    return 0
+}
+
+case "$CMD" in
+    help|-h|--help) usage ;;
+    versions) cmd_versions ;;
+    check-update) cmd_check_update ;;
+    status) cmd_status ;;
+    start)
+        acquire_lock
+        wait_network
+        start_service
+        ;;
+    install|update)
+        acquire_lock
+        cmd_install_update "${1:-latest}"
+        ;;
+    rename)
+        acquire_lock
+        cmd_rename "${1:-}"
+        ;;
+    stop)
+        acquire_lock
+        stop_daemon
+        echo "已停止（开机自启还在，重启路由器会再起来；彻底不用见 README 卸载）。"
+        ;;
+    restart)
+        acquire_lock
+        stop_daemon
+        wait_network
+        start_service
+        ;;
+esac
