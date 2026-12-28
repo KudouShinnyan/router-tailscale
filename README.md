@@ -154,7 +154,9 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 /data/tailscale-start.sh status           # 版本/运行状态/设备名
 /data/tailscale-start.sh status --json    # 同上，JSON 输出（给界面/脚本解析）
 /data/tailscale-start.sh versions --json  # 版本列表 JSON
-/data/tailscale-start.sh check-update --json # 查新版 JSON
+/data/tailscale-start.sh check-update --json # 查新版 JSON（连脚本自身一起查）
+/data/tailscale-start.sh self-update      # 更新脚本自身（双来源校验、保留 MODE、旧版备份 .bak）
+/data/tailscale-start.sh self-update --check # 只查脚本有没有新版
 /data/tailscale-start.sh stop             # 停（自启还在，重启会再起来）
 /data/tailscale-start.sh restart          # 重启
 ```
@@ -168,9 +170,12 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 设备名：新装默认 `ruinyan-tailscale-router-xxxx`（xxxx 随机后缀，
 多台不撞名），一看就知道形态；老安装升级不改名，想改用上面的
 `rename`。改名只改 MagicDNS 名字，IP、登录状态、出口批准不受影响，
-用了旧名的设备记得更新。脚本本身更新不在 `update` 范围内（它更新
-的是 tailscale-small 二进制），脚本有新版重新下载覆盖即可，改过
-顶部 `MODE` 等配置的先备份再覆盖。
+用了旧名的设备记得更新。脚本本身用 `self-update` 更新（`update` 更新
+的是 tailscale-small 二进制，两者版本独立：脚本语义化版本如 v1.0.0，
+二进制跟上游如 v1.106.7）。self-update 从 GitHub 与 Gitee 双来源拉取
+并比对一致才换，保留你改过的 `MODE`，旧版备份为 `.bak`，不用重启
+服务；`check-update` 会连脚本新版一起报。还没有 self-update 的老脚本
+先按第 2 节重新下载覆盖一次，之后就能自更新了。
 
 ## Docker 版（NAS / 服务器 / 有 Docker 的软路由）
 

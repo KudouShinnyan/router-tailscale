@@ -15,11 +15,14 @@
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1 /data/tailscale-start.sh
 # 存放模式：data=/data/tailscale-bin（闪存持久，默认）/ tmp=/tmp/tailscale-bin（RAM，重启重新下载）。
 # 手动和开机自启都按这行，想用 tmp 改成 MODE="tmp"。
+# 脚本版本（语义化版本，与 tailscale 二进制版本独立）：
+# MAJOR=不兼容改动，MINOR=新命令/新功能，PATCH=修 bug/文案。改脚本行为须递增。
+SCRIPT_VERSION="1.0.0"
 MODE="data"
 
 CMD="${1:-start}"
 case "$CMD" in
-    start|install|update|check-update|versions|rename|status|stop|restart|help|-h|--help) ;;
+    start|install|update|check-update|versions|rename|status|stop|restart|self-update|help|-h|--help) ;;
     *) echo "unknown command: $CMD" >&2; echo "run: $0 help" >&2; exit 2 ;;
 esac
 [ $# -gt 0 ] && shift
@@ -64,6 +67,8 @@ PID_FILE="$STATE_DIR/daemon.pid"
 # 下载源逐个尝试：直连 GitHub 不通就换镜像，哪个能用用哪个
 MIRRORS="${MIRRORS:-DIRECT https://mirror.ghproxy.com/ https://gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/}"
 RELEASES_API="${RELEASES_API:-https://api.github.com/repos/KudouShinnyan/router-tailscale/releases?per_page=10}"
+SCRIPT_URL_GITHUB="${SCRIPT_URL_GITHUB:-https://raw.githubusercontent.com/KudouShinnyan/router-tailscale/main/tailscale-start.sh}"
+SCRIPT_URL_GITEE="${SCRIPT_URL_GITEE:-https://gitee.com/KudouShinnyan/router-tailscale/raw/main/tailscale-start.sh}"
 # SOCKS5 代理（保留 outboundproxy）：使用方连路由器 tailnet IP:1055
 # 经家里宽带出去。SOCKS5_ADDR 环境变量可改地址，设空关闭。
 SOCKS5_ADDR="${SOCKS5_ADDR:-0.0.0.0:1055}"
@@ -92,6 +97,7 @@ usage() {
   versions [--json]       列出可装版本（标当前/最新/锁定/本机架构）
   rename [auto|back|名字] 改设备名，默认 auto=ruinyan-tailscale-router-xxxx
   status [--json]         看版本、运行状态、设备名
+  self-update [--check]   更新脚本自身（--check 只查不换）
   stop / restart          停 / 重启
   help                    本说明
 版本可写 v1.106.7、1.106.7 或 router-tailscale-v1.106.7。
@@ -591,9 +597,19 @@ cmd_check_update() {
     else
         status="update_available"; avail="true"
     fi
+    script_latest=""; script_avail="null"
+    cand="/tmp/tailscale-script-check.$$.sh"
+    if fetch_script "$cand" 2>/dev/null; then
+        script_latest=$(script_version_of "$cand")
+        if [ -n "$script_latest" ]; then
+            if version_lt "$SCRIPT_VERSION" "$script_latest"; then script_avail="true"; else script_avail="false"; fi
+        fi
+    fi
+    rm -f "$cand"
     if want_json "${1:-}"; then
-        printf '{"current":%s,"latest":%s,"pinned":%s,"status":"%s","update_available":%s}\n' \
-            "$(json_str "$cur")" "$(json_str "$latest")" "$(json_str "$pin")" "$status" "$avail"
+        printf '{"current":%s,"latest":%s,"pinned":%s,"status":"%s","update_available":%s,"script_current":"%s","script_latest":%s,"script_update_available":%s}\n' \
+            "$(json_str "$cur")" "$(json_str "$latest")" "$(json_str "$pin")" "$status" "$avail" \
+            "$SCRIPT_VERSION" "$(json_str "$script_latest")" "$script_avail"
         [ "$status" = "unknown" ] && return 1
         return 0
     fi
@@ -604,6 +620,11 @@ cmd_check_update() {
     echo "当前版本：${cur:-未安装}"
     [ -n "$latest" ] && echo "最新版本：$latest"
     [ -n "$pin" ] && echo "已锁定：$pin（update 不带版本仍跟随锁定，update latest 解除）"
+    if [ "$script_avail" = "true" ]; then
+        echo "脚本有新版：v$SCRIPT_VERSION -> v$script_latest（$0 self-update）"
+    elif [ -n "$script_latest" ]; then
+        echo "脚本版本：v$SCRIPT_VERSION（最新）"
+    fi
     case "$status" in
         up_to_date) echo "已是最新版。" ;;
         ahead) echo "当前比最新版还新（可能是测试版），不自动降级。" ;;
@@ -676,6 +697,120 @@ cmd_rename() {
     fi
 }
 
+script_version_of() {
+    sed -n 's/^SCRIPT_VERSION="\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)".*/\1/p' "$1" 2>/dev/null | head -n 1
+}
+# 拉最新脚本到 $1：GitHub（经镜像）与 Gitee 双来源，都有时哈希须一致
+fetch_script() {
+    fs_dest="$1"
+    fs_gh="/tmp/tailscale-script-gh.$$.sh"
+    fs_ge="/tmp/tailscale-script-ge.$$.sh"
+    rm -f "$fs_gh" "$fs_ge"
+    fs_have_gh=0; fs_have_ge=0
+    fetch_mirrored "$SCRIPT_URL_GITHUB" "$fs_gh" && fs_have_gh=1
+    fetch "$SCRIPT_URL_GITEE" "$fs_ge" && [ -s "$fs_ge" ] && fs_have_ge=1
+    if [ "$fs_have_gh" = "1" ] && [ "$fs_have_ge" = "1" ]; then
+        if command -v sha256sum >/dev/null 2>&1; then
+            h1=$(sha256sum "$fs_gh" | cut -d' ' -f1)
+            h2=$(sha256sum "$fs_ge" | cut -d' ' -f1)
+            if [ "$h1" != "$h2" ]; then
+                echo "GitHub 与 Gitee 两份脚本不一致（可能一边还没同步），先不更新。" >&2
+                rm -f "$fs_gh" "$fs_ge"
+                return 1
+            fi
+        fi
+        cp "$fs_gh" "$fs_dest" || return 1
+    elif [ "$fs_have_gh" = "1" ]; then
+        echo "提醒：Gitee 来源拉不到，只按 GitHub 一份更新。" >&2
+        cp "$fs_gh" "$fs_dest" || return 1
+    elif [ "$fs_have_ge" = "1" ]; then
+        echo "提醒：GitHub 来源拉不到，只按 Gitee 一份更新。" >&2
+        cp "$fs_ge" "$fs_dest" || return 1
+    else
+        rm -f "$fs_gh" "$fs_ge"
+        return 1
+    fi
+    rm -f "$fs_gh" "$fs_ge"
+    return 0
+}
+cmd_self_update() {
+    check_only=0; json=0
+    for a in "$@"; do
+        case "$a" in
+            --check) check_only=1 ;;
+            --json) json=1 ;;
+            *) echo "unknown option: $a" >&2; return 2 ;;
+        esac
+    done
+    case "$0" in
+        /*) self="$0" ;;
+        */*) self="$(pwd)/$0" ;;
+        *) self=$(command -v "$0" 2>/dev/null || echo "$0") ;;
+    esac
+    cand="/tmp/tailscale-script-cand.$$.sh"
+    if ! fetch_script "$cand"; then
+        if [ "$json" = "1" ]; then echo '{"error":"fetch_script_failed"}'; else echo "拉不到最新脚本（网络/镜像不通）。" >&2; fi
+        return 1
+    fi
+    new_ver=$(script_version_of "$cand")
+    size=$(wc -c < "$cand" 2>/dev/null || echo 0)
+    if [ -z "$new_ver" ] || [ "$size" -le 10000 ] || ! head -n 1 "$cand" | grep -q '^#!/bin/sh' || ! sh -n "$cand" 2>/dev/null; then
+        rm -f "$cand"
+        if [ "$json" = "1" ]; then echo '{"error":"invalid_script"}'; else echo "拉到的脚本校验不过（版本/大小/语法），不更新。" >&2; fi
+        return 1
+    fi
+    if [ "$new_ver" = "$SCRIPT_VERSION" ]; then
+        rm -f "$cand"
+        if [ "$json" = "1" ]; then
+            printf '{"script_current":"%s","script_latest":"%s","script_update_available":false}\n' "$SCRIPT_VERSION" "$new_ver"
+        else
+            echo "脚本已是最新版 v$SCRIPT_VERSION。"
+        fi
+        return 0
+    fi
+    downgrade=0
+    version_lt "$new_ver" "$SCRIPT_VERSION" && downgrade=1
+    if [ "$check_only" = "1" ]; then
+        rm -f "$cand"
+        if [ "$json" = "1" ]; then
+            printf '{"script_current":"%s","script_latest":"%s","script_update_available":%s}\n' \
+                "$SCRIPT_VERSION" "$new_ver" "$([ "$downgrade" = "1" ] && echo false || echo true)"
+        elif [ "$downgrade" = "1" ]; then
+            echo "脚本当前 v$SCRIPT_VERSION，仓库里是更旧的 v$new_ver，不自动降级。"
+        else
+            echo "脚本有新版：v$SCRIPT_VERSION -> v$new_ver，运行 $0 self-update 更新。"
+        fi
+        return 0
+    fi
+    if [ "$downgrade" = "1" ]; then
+        confirm "仓库脚本 v$new_ver 比当前 v$SCRIPT_VERSION 还旧，确定降级？" || { rm -f "$cand"; echo "已取消。"; return 1; }
+    fi
+    [ -w "$self" ] || { rm -f "$cand"; echo "脚本文件不可写：$self" >&2; return 1; }
+    # 保留本地改过的 MODE
+    cur_mode=$(sed -n 's/^MODE="\([^"]*\)".*/\1/p' "$self" | head -n 1)
+    if [ -n "$cur_mode" ]; then
+        sed "s/^MODE=\"[^\"]*\"/MODE=\"$cur_mode\"/" "$cand" > "$cand.mode" && mv "$cand.mode" "$cand"
+    fi
+    self_dir=$(dirname "$self")
+    staged="$self_dir/.tailscale-start.sh.new.$$"
+    cp "$cand" "$staged" || { rm -f "$cand" "$staged"; echo "写临时文件失败。" >&2; return 1; }
+    rm -f "$cand"
+    chmod +x "$staged"
+    cp "$self" "$self.bak" 2>/dev/null
+    mv "$staged" "$self" || { rm -f "$staged"; echo "替换脚本失败。" >&2; return 1; }
+    if ! "$self" status >/dev/null 2>&1; then
+        cp "$self.bak" "$self" 2>/dev/null; chmod +x "$self"
+        echo "新脚本自检失败，已回滚旧版。" >&2
+        return 1
+    fi
+    if [ "$json" = "1" ]; then
+        printf '{"script_current":"%s","script_latest":"%s","script_update_available":false,"updated":true}\n' "$new_ver" "$new_ver"
+    else
+        echo "脚本已更新：v$SCRIPT_VERSION -> v$new_ver（旧版备份 $self.bak，下次运行生效，不用重启服务）。"
+    fi
+    return 0
+}
+
 cmd_status() {
     cur=$(current_version)
     pin=$(pinned_version)
@@ -685,13 +820,13 @@ cmd_status() {
         h=$(current_hostname)
         pending=""
         [ -f "$HOSTNAME_PENDING" ] && pending=$(cat "$HOSTNAME_PENDING")
-        printf '{"version":%s,"pinned":%s,"running":%s,"hostname":%s,"pending_hostname":%s,"arch":%s,"mode":%s,"bin_dir":%s,"state_dir":%s}\n' \
-            "$(json_str "$cur")" "$(json_str "$pin")" "$(json_bool $running)" \
+        printf '{"version":%s,"script_version":%s,"pinned":%s,"running":%s,"hostname":%s,"pending_hostname":%s,"arch":%s,"mode":%s,"bin_dir":%s,"state_dir":%s}\n' \
+            "$(json_str "$cur")" "$(json_str "$SCRIPT_VERSION")" "$(json_str "$pin")" "$(json_bool $running)" \
             "$(json_str "$h")" "$(json_str "$pending")" "$(json_str "$ARCH")" \
             "$(json_str "$MODE")" "$(json_str "$BIN_DIR")" "$(json_str "$STATE_DIR")"
         return 0
     fi
-    echo "版本：${cur:-未安装}$([ -n "$pin" ] && echo "（锁定 $pin）")"
+    echo "版本：${cur:-未安装}$([ -n "$pin" ] && echo "（锁定 $pin）")，脚本 v$SCRIPT_VERSION"
     echo "存放：$BIN_DIR（MODE=$MODE） 状态：$STATE_DIR"
     if is_running; then
         echo "运行：运行中"
@@ -710,6 +845,7 @@ case "$CMD" in
     versions) cmd_versions "${1:-}" ;;
     check-update) cmd_check_update "${1:-}" ;;
     status) cmd_status "${1:-}" ;;
+    self-update) acquire_lock; cmd_self_update "$@" ;;
     start)
         acquire_lock
         wait_network
