@@ -75,16 +75,23 @@ ACCEPT_DNS="${ACCEPT_DNS:-}"
 HOSTNAME_ARG="${TAILSCALE_HOSTNAME:-}"
 
 log() { echo "[tailscale-start] $*" >> "$LOG" 2>/dev/null; echo "[tailscale-start] $*"; }
+# JSON 输出（给 RuiNyanRouter 等界面解析，字段只增不改名）
+json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+json_str() {
+    if [ -n "${1:-}" ]; then printf '"%s"' "$(json_escape "$1")"; else printf 'null'; fi
+}
+json_bool() { [ "$1" = "1" ] && printf 'true' || printf 'false'; }
+want_json() { [ "${1:-}" = "--json" ]; }
 usage() {
     cat <<EOF
 用法: $0 [命令] [版本]
   (无参) / start          直接装最新版并启动（本地没有就装；开机自启走这个）
   install [版本]          选版安装才用，如 install v1.106.7；不带版本等同无参
   update [版本]           更新并重启，默认最新版；带旧版本即降级回退
-  check-update            只查有没有新版，不动现有服务
-  versions                列出可装版本（标当前/最新/锁定/本机架构）
+  check-update [--json]   只查有没有新版，不动现有服务
+  versions [--json]       列出可装版本（标当前/最新/锁定/本机架构）
   rename [auto|back|名字] 改设备名，默认 auto=ruinyan-tailscale-router-xxxx
-  status                  看版本、运行状态、设备名
+  status [--json]         看版本、运行状态、设备名
   stop / restart          停 / 重启
   help                    本说明
 版本可写 v1.106.7、1.106.7 或 router-tailscale-v1.106.7。
@@ -519,8 +526,35 @@ cmd_versions() {
     detect_arch || return 1
     cur=$(current_version)
     pin=$(pinned_version)
-    list=$(fetch_versions) || { echo "拉不到版本列表（网络/镜像不通），可直接 update vX.Y.Z 指定版本。" >&2; return 1; }
-    [ -n "$list" ] || { echo "版本列表为空。" >&2; return 1; }
+    list=$(fetch_versions) || {
+        if want_json "${1:-}"; then echo '{"error":"fetch_versions_failed"}'; else echo "拉不到版本列表（网络/镜像不通），可直接 update vX.Y.Z 指定版本。" >&2; fi
+        return 1
+    }
+    [ -n "$list" ] || {
+        if want_json "${1:-}"; then echo '{"error":"versions_empty"}'; else echo "版本列表为空。" >&2; fi
+        return 1
+    }
+    if want_json "${1:-}"; then
+        latest=$(echo "$list" | head -n 1 | cut -d' ' -f1)
+        printf '{"arch":%s,"current":%s,"pinned":%s,"latest":%s,"versions":[' \
+            "$(json_str "$ARCH")" "$(json_str "$cur")" "$(json_str "$pin")" "$(json_str "$latest")"
+        first=1
+        echo "$list" | while read -r ver archs; do
+            [ "$first" = "1" ] || printf ','
+            is_latest=0; [ "$ver" = "$latest" ] && is_latest=1
+            is_cur=0; [ "$ver" = "$cur" ] && is_cur=1
+            is_pin=0; [ "$ver" = "$pin" ] && is_pin=1
+            avail=0
+            case ",$archs," in *",$ARCH,"*) avail=1 ;; esac
+            if [ -n "$archs" ]; then arch_json="[\"$(echo "$archs" | sed 's/,/","/g')\"]"; else arch_json="[]"; fi
+            printf '{"version":%s,"latest":%s,"current":%s,"pinned":%s,"arch_available":%s,"archs":%s}' \
+                "$(json_str "$ver")" "$(json_bool $is_latest)" "$(json_bool $is_cur)" \
+                "$(json_bool $is_pin)" "$(json_bool $avail)" "$arch_json"
+            first=0
+        done
+        printf ']}\n'
+        return 0
+    fi
     echo "可装版本（本机架构 $ARCH，默认装最新版）："
     first=1
     echo "$list" | while read -r ver archs; do
@@ -542,28 +576,41 @@ cmd_check_update() {
     cur=$(current_version)
     pin=$(pinned_version)
     latest=$(latest_version)
+    status="unknown"; avail="null"
     if [ -z "$latest" ]; then
         # 列表拉不到时退而比对 latest 的 sha256
         want=$(fetch_sha256 latest) || want=""
         if [ -n "$want" ] && [ -x "$DAEMON" ] && command -v sha256sum >/dev/null 2>&1; then
             got=$(sha256sum "$DAEMON" | cut -d' ' -f1)
-            if [ "$got" = "$want" ]; then echo "当前 ${cur:-未知}，已是最新版。"; return 0; fi
-            echo "当前 ${cur:-未知}，有新版可更新（版本号拉取失败）：$0 update"
-            return 0
+            if [ "$got" = "$want" ]; then status="up_to_date"; avail="false"; else status="update_available"; avail="true"; fi
         fi
+    elif [ "$cur" = "$latest" ]; then
+        status="up_to_date"; avail="false"
+    elif [ -n "$cur" ] && version_lt "$latest" "$cur"; then
+        status="ahead"; avail="false"
+    else
+        status="update_available"; avail="true"
+    fi
+    if want_json "${1:-}"; then
+        printf '{"current":%s,"latest":%s,"pinned":%s,"status":"%s","update_available":%s}\n' \
+            "$(json_str "$cur")" "$(json_str "$latest")" "$(json_str "$pin")" "$status" "$avail"
+        [ "$status" = "unknown" ] && return 1
+        return 0
+    fi
+    if [ "$status" = "unknown" ]; then
         echo "查不到最新版（网络/镜像不通），当前 ${cur:-未安装}。" >&2
         return 1
     fi
     echo "当前版本：${cur:-未安装}"
-    echo "最新版本：$latest"
+    [ -n "$latest" ] && echo "最新版本：$latest"
     [ -n "$pin" ] && echo "已锁定：$pin（update 不带版本仍跟随锁定，update latest 解除）"
-    if [ "$cur" = "$latest" ]; then
-        echo "已是最新版。"
-    elif [ -n "$cur" ] && version_lt "$latest" "$cur"; then
-        echo "当前比最新版还新（可能是测试版），不自动降级。"
-    else
-        echo "可更新：$0 update"
-    fi
+    case "$status" in
+        up_to_date) echo "已是最新版。" ;;
+        ahead) echo "当前比最新版还新（可能是测试版），不自动降级。" ;;
+        update_available)
+            if [ -n "$latest" ]; then echo "可更新：$0 update"; else echo "有新版可更新（版本号拉取失败）：$0 update"; fi
+            ;;
+    esac
 }
 
 cmd_install_update() {
@@ -632,6 +679,18 @@ cmd_rename() {
 cmd_status() {
     cur=$(current_version)
     pin=$(pinned_version)
+    if want_json "${1:-}"; then
+        detect_arch 2>/dev/null || ARCH=""
+        running=0; is_running && running=1
+        h=$(current_hostname)
+        pending=""
+        [ -f "$HOSTNAME_PENDING" ] && pending=$(cat "$HOSTNAME_PENDING")
+        printf '{"version":%s,"pinned":%s,"running":%s,"hostname":%s,"pending_hostname":%s,"arch":%s,"mode":%s,"bin_dir":%s,"state_dir":%s}\n' \
+            "$(json_str "$cur")" "$(json_str "$pin")" "$(json_bool $running)" \
+            "$(json_str "$h")" "$(json_str "$pending")" "$(json_str "$ARCH")" \
+            "$(json_str "$MODE")" "$(json_str "$BIN_DIR")" "$(json_str "$STATE_DIR")"
+        return 0
+    fi
     echo "版本：${cur:-未安装}$([ -n "$pin" ] && echo "（锁定 $pin）")"
     echo "存放：$BIN_DIR（MODE=$MODE） 状态：$STATE_DIR"
     if is_running; then
@@ -648,9 +707,9 @@ cmd_status() {
 
 case "$CMD" in
     help|-h|--help) usage ;;
-    versions) cmd_versions ;;
-    check-update) cmd_check_update ;;
-    status) cmd_status ;;
+    versions) cmd_versions "${1:-}" ;;
+    check-update) cmd_check_update "${1:-}" ;;
+    status) cmd_status "${1:-}" ;;
     start)
         acquire_lock
         wait_network

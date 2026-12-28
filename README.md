@@ -152,6 +152,9 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 /data/tailscale-start.sh rename my-router # 改成自定义名
 /data/tailscale-start.sh rename back      # 改回上一个名字
 /data/tailscale-start.sh status           # 版本/运行状态/设备名
+/data/tailscale-start.sh status --json    # 同上，JSON 输出（给界面/脚本解析）
+/data/tailscale-start.sh versions --json  # 版本列表 JSON
+/data/tailscale-start.sh check-update --json # 查新版 JSON
 /data/tailscale-start.sh stop             # 停（自启还在，重启会再起来）
 /data/tailscale-start.sh restart          # 重启
 ```
