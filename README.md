@@ -193,6 +193,7 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 /data/tailscale-start.sh install v1.106.7 # 选版安装（首次装指定版）
 /data/tailscale-start.sh update v1.106.7  # 切到指定版（旧版即降级回退，会先确认）
 /data/tailscale-start.sh rename           # 改成推荐名（先预览确认）
+/data/tailscale-start.sh rename default   # 改回系统默认名（不搞推荐名时显示的那个）
 /data/tailscale-start.sh rename my-router # 改成自定义名
 /data/tailscale-start.sh rename back      # 改回上一个名字
 /data/tailscale-start.sh status           # 版本/运行状态/设备名
@@ -248,7 +249,7 @@ docker logs -f router-tailscale
 设备名新装默认 `ruinyan-tailscale-docker-xxxx`，老安装升级镜像不改名。
 想改名设一次性环境变量并重建容器：`TAILSCALE_RENAME_HOSTNAME=auto`
 改推荐名，或填自定义名；生效一次后同值不再重复改，可留在 compose 里。
-也可以 `TAILSCALE_HOSTNAME=名字` 直接指定（每次启动都按这个名）。
+也可以 `TAILSCALE_HOSTNAME=名字` 直接指定（每次启动都按这个名，填 `default` 用系统默认名）。
 
 环境变量与路由器脚本同名同义：`TAILSCALE_HOSTNAME=名字`、
 `ADVERTISE_EXIT_NODE=0` 关 exit node 广播、`ACCEPT_DNS=true|false`、

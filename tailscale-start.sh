@@ -4,7 +4,7 @@
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1
 # 存放模式 MODE：data=闪存持久（默认）/ tmp=RAM 重启重新下载，手动与自启都按这行。
 # 脚本版本语义化、与二进制版本独立：MAJOR 不兼容 / MINOR 新功能 / PATCH 修 bug，改行为须递增。
-SCRIPT_VERSION="1.2.0"
+SCRIPT_VERSION="1.3.0"
 MODE="data"
 
 CMD="${1:-start}"
@@ -82,7 +82,7 @@ usage() {
   update [版本]           更新并重启，默认最新版；带旧版本即降级回退
   check-update [--json]   只查有没有新版，不动现有服务
   versions [--json]       列出可装版本（标当前/最新/锁定/本机架构）
-  rename [auto|back|名字] 改设备名，默认 auto=ruinyan-tailscale-router-xxxx
+  rename [auto|default|back|名字] 改设备名：auto=推荐名，default=系统默认名，名字=自定义
   status [--json]         看版本、运行状态、设备名
   detect [--json]         检测本机适合哪档持久化（UCI/钩子/systemd/不持久）
   persist [--method X]    配开机自启（可选方案+推荐，配前验稳防重启循环）
@@ -320,12 +320,17 @@ current_hostname() {
     [ -f "$HOSTNAME_FILE" ] && cat "$HOSTNAME_FILE"
 }
 
+os_hostname() {
+    h=$(hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || echo "")
+    echo "$h" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//'
+}
 # 启动前决定这次 up 带不带 --hostname：
 # 环境变量指定 > 改名待生效 > 首次安装生成推荐名 > 老安装不带（不改名）
 decide_hostname() {
     UP_HOSTNAME=""
     if [ -n "$HOSTNAME_ARG" ]; then
-        UP_HOSTNAME=$(echo "$HOSTNAME_ARG" | tr 'A-Z' 'a-z')
+        if [ "$HOSTNAME_ARG" = "default" ]; then UP_HOSTNAME=$(os_hostname)
+        else UP_HOSTNAME=$(echo "$HOSTNAME_ARG" | tr 'A-Z' 'a-z'); fi
         return 0
     fi
     if [ -f "$HOSTNAME_PENDING" ]; then
@@ -652,6 +657,10 @@ cmd_rename() {
             fi
             [ -n "$suffix" ] || suffix=$(random_suffix)
             new="ruinyan-tailscale-router-$suffix"
+            ;;
+        default)
+            new=$(os_hostname)
+            [ -n "$new" ] || { echo "读不到系统默认名，改不了。可用 rename 自定义名。" >&2; return 1; }
             ;;
         back)
             [ -f "$HOSTNAME_PREV" ] || { echo "没有记录的旧名字，改不回去。" >&2; return 1; }

@@ -42,7 +42,11 @@ valid_hostname() {
 UP_HOSTNAME=""
 RENAME_VALUE=""
 if [ -n "${TAILSCALE_HOSTNAME:-}" ]; then
-    UP_HOSTNAME=$(echo "$TAILSCALE_HOSTNAME" | tr 'A-Z' 'a-z')
+    if [ "$TAILSCALE_HOSTNAME" = "default" ]; then
+        UP_HOSTNAME=$(hostname 2>/dev/null | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//')
+    else
+        UP_HOSTNAME=$(echo "$TAILSCALE_HOSTNAME" | tr 'A-Z' 'a-z')
+    fi
 elif [ -n "${TAILSCALE_RENAME_HOSTNAME:-}" ]; then
     RENAME_VALUE="$TAILSCALE_RENAME_HOSTNAME"
     applied=$(cat "$RENAME_MARKER" 2>/dev/null || true)
@@ -54,6 +58,8 @@ elif [ -n "${TAILSCALE_RENAME_HOSTNAME:-}" ]; then
             fi
             [ -n "$suffix" ] || suffix=$(random_suffix)
             UP_HOSTNAME="ruinyan-tailscale-docker-$suffix"
+        elif [ "$RENAME_VALUE" = "default" ]; then
+            UP_HOSTNAME=$(hostname 2>/dev/null | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//')
         else
             UP_HOSTNAME=$(echo "$RENAME_VALUE" | tr 'A-Z' 'a-z')
         fi
