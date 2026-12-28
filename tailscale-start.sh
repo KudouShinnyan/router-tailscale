@@ -67,7 +67,7 @@ ACCEPT_DNS="${ACCEPT_DNS:-}"
 HOSTNAME_ARG="${TAILSCALE_HOSTNAME:-}"
 
 log() { echo "[tailscale-start] $*" >> "$LOG" 2>/dev/null; echo "[tailscale-start] $*"; }
-# JSON 输出（给 RuiNyanRouter 等界面解析，字段只增不改名）
+# JSON 输出（给界面/脚本解析，字段只增不改名）
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 json_str() {
     if [ -n "${1:-}" ]; then printf '"%s"' "$(json_escape "$1")"; else printf 'null'; fi
