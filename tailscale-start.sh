@@ -17,12 +17,12 @@
 # 手动和开机自启都按这行，想用 tmp 改成 MODE="tmp"。
 # 脚本版本（语义化版本，与 tailscale 二进制版本独立）：
 # MAJOR=不兼容改动，MINOR=新命令/新功能，PATCH=修 bug/文案。改脚本行为须递增。
-SCRIPT_VERSION="1.1.0"
+SCRIPT_VERSION="1.2.0"
 MODE="data"
 
 CMD="${1:-start}"
 case "$CMD" in
-    start|install|update|check-update|versions|rename|status|stop|restart|self-update|detect|help|-h|--help) ;;
+    start|install|update|check-update|versions|rename|status|stop|restart|self-update|detect|persist|help|-h|--help) ;;
     *) echo "unknown command: $CMD" >&2; echo "run: $0 help" >&2; exit 2 ;;
 esac
 [ $# -gt 0 ] && shift
@@ -98,6 +98,8 @@ usage() {
   rename [auto|back|名字] 改设备名，默认 auto=ruinyan-tailscale-router-xxxx
   status [--json]         看版本、运行状态、设备名
   detect [--json]         检测本机适合哪档持久化（UCI/钩子/systemd/不持久）
+  persist [--method X]    配开机自启（可选方案+推荐，配前验稳防重启循环）
+  persist status|remove   查/撤销开机自启
   self-update [--check]   更新脚本自身（--check 只查不换）
   stop / restart          停 / 重启
   help                    本说明
@@ -841,6 +843,221 @@ cmd_status() {
     return 0
 }
 
+# ---- 持久化（开机自启）：detect 判档、persist 配/查/摘，带防重启循环 ----
+PERSIST_FILE="$STATE_DIR/persist-method"
+BOOT_GUARD_FILE="$STATE_DIR/boot-guard"
+PERSIST_MIN_UPTIME="${PERSIST_MIN_UPTIME:-600}"
+self_path() {
+    case "$0" in
+        /*) echo "$0" ;;
+        *) echo "$(pwd)/$0" ;;
+    esac
+}
+detect_methods() {
+    METHODS=""
+    if command -v systemctl >/dev/null 2>&1 && [ "$(cat /proc/1/comm 2>/dev/null)" = "systemd" ]; then METHODS="$METHODS systemd"; fi
+    command -v uci >/dev/null 2>&1 && METHODS="$METHODS uci"
+    HOOK_FILE=""
+    [ -d /jffs/scripts ] && HOOK_FILE="/jffs/scripts/services-start"
+    [ -z "$HOOK_FILE" ] && [ -f /etc/rc.local ] && HOOK_FILE="/etc/rc.local"
+    [ -n "$HOOK_FILE" ] && METHODS="$METHODS hook"
+    command -v crontab >/dev/null 2>&1 && METHODS="$METHODS cron"
+    METHODS=$(echo "$METHODS" | sed 's/^ //')
+    RECOMMENDED=$(echo "$METHODS" | cut -d' ' -f1)
+    PERSIST_DIR=""
+    for d in /data /jffs /opt; do
+        if [ -d "$d" ] && [ -w "$d" ]; then PERSIST_DIR="$d"; break; fi
+    done
+}
+method_reason() {
+    case "$1" in
+        systemd) echo "系统原生服务管理，enable/disable 干净" ;;
+        uci) echo "UCI firewall include，配置存闪存（AX3000T 实测）" ;;
+        hook) echo "启动钩子 $HOOK_FILE 加一行（各固件行为不一）" ;;
+        cron) echo "crontab @reboot 兜底（部分固件重启后不持久）" ;;
+    esac
+}
+persist_configured() {
+    # 输出已配方法（可能多个），无则空
+    out=""
+    if command -v uci >/dev/null 2>&1 && [ "$(uci -q get firewall.tailscale.path 2>/dev/null)" = "$(self_path)" ]; then out="$out uci"; fi
+    [ -f /etc/systemd/system/router-tailscale.service ] && out="$out systemd"
+    if [ -n "${HOOK_FILE:-}" ] && [ -f "$HOOK_FILE" ] && grep -q "ruinyan-tailscale-persist" "$HOOK_FILE" 2>/dev/null; then out="$out hook"; fi
+    if command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -q "ruinyan-tailscale-persist"; then out="$out cron"; fi
+    echo "$out" | sed 's/^ //'
+}
+persist_apply() {
+    m="$1"; sp=$(self_path)
+    case "$m" in
+        uci)
+            uci set firewall.tailscale=include && uci set firewall.tailscale.type='script' \
+            && uci set firewall.tailscale.path="$sp" && uci set firewall.tailscale.enabled='1' \
+            && uci commit firewall ;;
+        systemd)
+            cat > /etc/systemd/system/router-tailscale.service <<EOF
+[Unit]
+Description=router-tailscale exit node
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=$sp
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+EOF
+            systemctl daemon-reload && systemctl enable router-tailscale.service ;;
+        hook)
+            grep -q "ruinyan-tailscale-persist" "$HOOK_FILE" 2>/dev/null || \
+                echo "$sp # ruinyan-tailscale-persist" >> "$HOOK_FILE"
+            chmod +x "$HOOK_FILE" 2>/dev/null; true ;;
+        cron)
+            { crontab -l 2>/dev/null | grep -v "ruinyan-tailscale-persist"; \
+              echo "@reboot $sp # ruinyan-tailscale-persist"; } | crontab - ;;
+        *) return 1 ;;
+    esac
+}
+persist_remove_all() {
+    removed=""
+    if command -v uci >/dev/null 2>&1 && uci -q get firewall.tailscale >/dev/null 2>&1; then
+        uci delete firewall.tailscale && uci commit firewall && removed="$removed uci"
+    fi
+    if [ -f /etc/systemd/system/router-tailscale.service ]; then
+        systemctl disable router-tailscale.service >/dev/null 2>&1
+        rm -f /etc/systemd/system/router-tailscale.service
+        systemctl daemon-reload >/dev/null 2>&1
+        removed="$removed systemd"
+    fi
+    for hf in /jffs/scripts/services-start /etc/rc.local; do
+        if [ -f "$hf" ] && grep -q "ruinyan-tailscale-persist" "$hf" 2>/dev/null; then
+            sed -i '/ruinyan-tailscale-persist/d' "$hf" && removed="$removed hook"
+        fi
+    done
+    if command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -q "ruinyan-tailscale-persist"; then
+        crontab -l 2>/dev/null | grep -v "ruinyan-tailscale-persist" | crontab - && removed="$removed cron"
+    fi
+    rm -f "$PERSIST_FILE" "$BOOT_GUARD_FILE"
+    echo "$removed" | sed 's/^ //'
+}
+daemon_uptime() {
+    p=$(cat "$PID_FILE" 2>/dev/null)
+    [ -n "$p" ] && [ -d "/proc/$p" ] || { echo 0; return; }
+    start=$(stat -c %Y "/proc/$p" 2>/dev/null || echo 0)
+    now=$(date +%s)
+    [ "$start" -gt 0 ] && echo $((now - start)) || echo 0
+}
+persist_gate() {
+    # 配前验稳：没跑稳不给配，防开机自启变无限重启
+    if ! is_running; then
+        echo "拒绝配持久化：daemon 没在运行。先手动启动跑稳再配。" >&2; return 1
+    fi
+    up=$(daemon_uptime)
+    if [ "$up" -lt "$PERSIST_MIN_UPTIME" ]; then
+        echo "拒绝配持久化：daemon 才稳定运行 ${up}s，需满 ${PERSIST_MIN_UPTIME}s。跑稳再配，防开机自启变重启循环。" >&2; return 1
+    fi
+    mem=$(awk '/MemAvailable/{print $2}' /proc/meminfo 2>/dev/null)
+    if [ -n "$mem" ] && [ "$mem" -lt 32768 ]; then
+        echo "拒绝配持久化：可用内存仅 $((mem/1024))MB，太紧。先解决内存再配。" >&2; return 1
+    fi
+    return 0
+}
+boot_guard_check() {
+    # 开机自启路径调用：短命启动连续 3 次判定重启循环，自动摘持久化
+    [ -f "$PERSIST_FILE" ] || return 0
+    now=$(date +%s); last=0; count=0
+    if [ -f "$BOOT_GUARD_FILE" ]; then
+        last=$(cut -d' ' -f1 "$BOOT_GUARD_FILE" 2>/dev/null); count=$(cut -d' ' -f2 "$BOOT_GUARD_FILE" 2>/dev/null)
+        case "$last" in ''|*[!0-9]*) last=0 ;; esac
+        case "$count" in ''|*[!0-9]*) count=0 ;; esac
+    fi
+    if [ "$last" -gt 0 ] && [ $((now - last)) -lt "$PERSIST_MIN_UPTIME" ]; then
+        count=$((count + 1))
+    else
+        count=1
+    fi
+    mkdir -p "$STATE_DIR" 2>/dev/null
+    echo "$now $count" > "$BOOT_GUARD_FILE"
+    if [ "$count" -ge 3 ]; then
+        log "boot guard: $count short-lived starts, suspected reboot loop; removing persistence, not starting"
+        detect_methods; persist_remove_all >/dev/null
+        echo "[tailscale-start] 疑似重启循环，已自动撤销开机自启，本次不启动。排查后手动启动跑稳再 persist。" >&2
+        return 1
+    fi
+    return 0
+}
+cmd_persist() {
+    sub="${1:-apply}"; method=""; json=0
+    [ $# -gt 0 ] && shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --method) method="${2:-}"; shift 2 ;;
+            --method=*) method="${1#--method=}"; shift ;;
+            --json) json=1; shift ;;
+            status|remove) sub="$1"; shift ;;
+            *) shift ;;
+        esac
+    done
+    detect_methods
+    case "$sub" in
+        status)
+            configured=$(persist_configured)
+            if [ "$json" = "1" ]; then
+                printf '{"configured":%s,"available":"%s","recommended":%s}\n' \
+                    "$(json_str "$configured")" "$METHODS" "$(json_str "$RECOMMENDED")"
+            else
+                echo "已配开机自启: ${configured:-无}"
+                echo "可用方案: ${METHODS:-无}${RECOMMENDED:+（推荐 $RECOMMENDED）}"
+            fi
+            return 0 ;;
+        remove)
+            removed=$(persist_remove_all)
+            echo "已撤销开机自启: ${removed:-（本来就没配）}。二进制与登录状态保留。"
+            return 0 ;;
+    esac
+    if [ -z "$METHODS" ]; then
+        echo "没测到持久化手段（无 systemd/UCI/钩子/cron），配不了开机自启。脚本放外置存储手动启动。" >&2
+        return 1
+    fi
+    persist_gate || return 1
+    configured=$(persist_configured)
+    if [ -z "$method" ]; then
+        if [ -t 0 ] && [ "$ASSUME_YES" != "1" ] && [ "$(echo "$METHODS" | wc -w)" -gt 1 ]; then
+            echo "可用持久化方案："
+            i=1
+            for m in $METHODS; do
+                mark=""; [ "$m" = "$RECOMMENDED" ] && mark="（推荐）"
+                echo "  $i) $m$mark — $(method_reason "$m")"
+                i=$((i + 1))
+            done
+            printf '选编号（回车=推荐 %s）: ' "$RECOMMENDED"
+            read -r choice
+            if [ -n "$choice" ]; then
+                method=$(echo "$METHODS" | cut -d' ' -f"$choice")
+                [ -n "$method" ] || { echo "无效选择" >&2; return 1; }
+            else
+                method="$RECOMMENDED"
+            fi
+        else
+            method="$RECOMMENDED"
+        fi
+    fi
+    case " $METHODS " in *" $method "*) ;; *) echo "方案 $method 本机不可用（可用: $METHODS）" >&2; return 1 ;; esac
+    echo "将用 $method 配开机自启：$(method_reason "$method")，指向 $(self_path)"
+    [ -n "$configured" ] && [ "$configured" != "$method" ] && echo "注意：已配 $configured，确认后先摘旧的再配新的（只配一种）。"
+    echo "防重启循环：daemon 已稳定运行满 ${PERSIST_MIN_UPTIME}s 才配；开机短命启动连续 3 次自动撤销自启。"
+    confirm "确认配开机自启？" || { echo "已取消，未改动。"; return 1; }
+    [ -n "$configured" ] && persist_remove_all >/dev/null
+    if persist_apply "$method"; then
+        mkdir -p "$STATE_DIR" 2>/dev/null
+        echo "$method" > "$PERSIST_FILE"
+        rm -f "$BOOT_GUARD_FILE"
+        echo "已配开机自启（$method）。重启路由器验证：ps | grep tailscale 有进程才算数。"
+    else
+        echo "配持久化失败（$method），未声称成功。检查权限后重试。" >&2
+        return 1
+    fi
+}
+
 cmd_detect() {
     has_uci=0; command -v uci >/dev/null 2>&1 && has_uci=1
     has_systemd=0
@@ -876,12 +1093,14 @@ cmd_detect() {
 case "$CMD" in
     help|-h|--help) usage ;;
     detect) cmd_detect "${1:-}" ;;
+    persist) acquire_lock; cmd_persist "$@" ;;
     versions) cmd_versions "${1:-}" ;;
     check-update) cmd_check_update "${1:-}" ;;
     status) cmd_status "${1:-}" ;;
     self-update) acquire_lock; cmd_self_update "$@" ;;
     start)
         acquire_lock
+        if [ ! -t 0 ]; then boot_guard_check || exit 1; fi
         wait_network
         start_service
         ;;

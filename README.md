@@ -142,7 +142,15 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 `/data/tailscale-start.sh detect`（或 `detect --json`）看本机
 适合哪档：它检测 UCI、systemd、启动钩子与持久目录可用空间，
 直接给出档位与建议；检测只看当前环境，持久目录重启后是否
-保留仍要重启验证。脚本本身幂等、等网络、
+保留仍要重启验证。配自启直接跑
+`/data/tailscale-start.sh persist`：可用方案可选、推荐排第一
+（回车选推荐，`--method uci|systemd|hook|cron` 指定，
+`--yes` 跳确认），只配一种，换方案自动摘旧的；
+`persist status [--json]` 查、`persist remove` 撤销。
+防重启循环两道闸：daemon 没稳定运行满 10 分钟或内存太紧
+拒绝配；开机短命启动连续 3 次判定重启循环，自动撤销自启
+且本次不启动——宁可出口没了，也不能让路由器无限重启。
+脚本本身幂等、等网络、
 自己后台化，换固件变的只是「开机谁来喊它」和「脚本与状态放哪」，
 按设备情况对号入座，验证法都是重启后 `ps | grep tailscale` 有进程：
 
