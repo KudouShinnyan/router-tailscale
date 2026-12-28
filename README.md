@@ -87,7 +87,7 @@ curl -L -o /data/tailscale-start.sh https://raw.githubusercontent.com/KudouShinn
 （mirror.ghproxy.com、gh-proxy.com、ghfast.top、ghproxy.net），
 校验体积、sha256（拉 Release 附带的对应架构 `.sha256`）、
 可执行性，不过换下一个源。镜像列表 `MIRRORS` 可环境变量覆盖；
-默认拉 latest，`RELEASE_TAG=router-tailscale-v1.106.6` 可锁定版本。
+默认拉 latest，`RELEASE_TAG=router-tailscale-v1.106.7` 可锁定版本。
 
 ### 3. 两次授权（两个不同链接，都只在第一次）
 
@@ -146,8 +146,8 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 /data/tailscale-start.sh versions         # 列可装版本，标当前/最新/锁定/本机架构
 /data/tailscale-start.sh check-update     # 只查有没有新版
 /data/tailscale-start.sh update           # 更新到最新版并重启
-/data/tailscale-start.sh install v1.106.6 # 选版安装（首次装指定版）
-/data/tailscale-start.sh update v1.106.6  # 切到指定版（旧版即降级回退，会先确认）
+/data/tailscale-start.sh install v1.106.7 # 选版安装（首次装指定版）
+/data/tailscale-start.sh update v1.106.7  # 切到指定版（旧版即降级回退，会先确认）
 /data/tailscale-start.sh rename           # 改成推荐名（先预览确认）
 /data/tailscale-start.sh rename my-router # 改成自定义名
 /data/tailscale-start.sh rename back      # 改回上一个名字

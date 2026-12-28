@@ -79,7 +79,7 @@ usage() {
     cat <<EOF
 用法: $0 [命令] [版本]
   (无参) / start          直接装最新版并启动（本地没有就装；开机自启走这个）
-  install [版本]          选版安装才用，如 install v1.106.6；不带版本等同无参
+  install [版本]          选版安装才用，如 install v1.106.7；不带版本等同无参
   update [版本]           更新并重启，默认最新版；带旧版本即降级回退
   check-update            只查有没有新版，不动现有服务
   versions                列出可装版本（标当前/最新/锁定/本机架构）
@@ -87,7 +87,7 @@ usage() {
   status                  看版本、运行状态、设备名
   stop / restart          停 / 重启
   help                    本说明
-版本可写 v1.106.6、1.106.6 或 router-tailscale-v1.106.6。
+版本可写 v1.106.7、1.106.7 或 router-tailscale-v1.106.7。
 降级等确认可加 --yes 跳过。RELEASE_TAG 环境变量仍可锁定版本。
 EOF
 }
@@ -125,7 +125,7 @@ detect_arch() {
     ASSET="tailscale-small-$ARCH"
 }
 
-# 版本号归一：latest / v1.106.6 / 1.106.6 / router-tailscale-v1.106.6
+# 版本号归一：latest / v1.106.7 / 1.106.7 / router-tailscale-v1.106.7
 normalize_version() {
     v="$1"
     case "$v" in
@@ -567,7 +567,7 @@ cmd_check_update() {
 }
 
 cmd_install_update() {
-    target=$(normalize_version "${1:-latest}") || { echo "版本号格式不对：${1:-}（如 v1.106.6）" >&2; return 2; }
+    target=$(normalize_version "${1:-latest}") || { echo "版本号格式不对：${1:-}（如 v1.106.7）" >&2; return 2; }
     # 显式选版记锁定，选 latest 解除锁定；RELEASE_TAG 环境变量优先于锁定文件
     if switch_version "$target" 1; then
         if [ "$target" = "latest" ]; then
