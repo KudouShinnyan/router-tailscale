@@ -4,12 +4,12 @@
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1
 # 存放模式 MODE：data=闪存持久（默认）/ tmp=RAM 重启重新下载，手动与自启都按这行。
 # 脚本版本语义化、与二进制版本独立：MAJOR 不兼容 / MINOR 新功能 / PATCH 修 bug，改行为须递增。
-SCRIPT_VERSION="1.3.1"
+SCRIPT_VERSION="1.3.2"
 MODE="data"
 
 CMD="${1:-start}"
 case "$CMD" in
-    start|install|update|check-update|versions|rename|status|stop|restart|self-update|detect|persist|help|-h|--help) ;;
+    start|install|update|check-update|versions|rename|status|stop|restart|uninstall|self-update|detect|persist|help|-h|--help) ;;
     *) echo "unknown command: $CMD" >&2; echo "run: $0 help" >&2; exit 2 ;;
 esac
 [ $# -gt 0 ] && shift
@@ -89,6 +89,8 @@ usage() {
   persist status|remove   查/撤销开机自启
   self-update [--check]   更新脚本自身（--check 只查不换）
   stop / restart          停 / 重启
+  uninstall [--keep-config]  卸载：停服务、撤销自启、删二进制与脚本；默认保留登录状态/配置，重装免授权
+  uninstall --with-state --confirm-delete-state  卸干净：连登录状态/配置一起删（须二次确认）
   help                    本说明
 版本可写 v1.106.7、1.106.7 或 router-tailscale-v1.106.7。
 降级等确认可加 --yes 跳过。RELEASE_TAG 环境变量仍可锁定版本。
@@ -844,6 +846,56 @@ cmd_self_update() {
     return 0
 }
 
+
+# 卸载：逻辑只有这一份，卡片/网页都转发到这里。
+# 默认保留配置（STATE_DIR 里的登录状态/设备名/锁定版本），只删
+# 二进制、脚本、自启与运行残留，重装免重新授权；
+# --with-state 卸干净连 STATE_DIR 一起删，须 --confirm-delete-state。
+safe_rm_dir() {
+    case "$1" in
+        ""|"/"|"/data"|"/tmp") echo "拒绝删除危险路径：$1" >&2; return 1 ;;
+        *tailscale*) rm -rf "$1" ;;
+        *) echo "拒绝删除非 tailscale 路径：$1" >&2; return 1 ;;
+    esac
+}
+cmd_uninstall() {
+    with_state=0; confirm_state=0
+    for a in "$@"; do
+        case "$a" in
+            --keep-config) with_state=0 ;;
+            --with-state|--clean) with_state=1 ;;
+            --confirm-delete-state) confirm_state=1 ;;
+            *) echo "未知参数：$a（--keep-config 或 --with-state --confirm-delete-state）" >&2; return 2 ;;
+        esac
+    done
+    if [ "$with_state" = "1" ] && [ "$confirm_state" != "1" ]; then
+        echo "卸干净连登录状态/配置一起删须二次确认：再加 --confirm-delete-state。" >&2
+        return 1
+    fi
+    if [ "$with_state" = "1" ]; then
+        confirm "卸干净？停服务、撤销自启，删二进制、脚本和登录状态/配置，重装要重新授权。" || return 1
+    else
+        confirm "卸载 Tailscale？停服务、撤销自启、删二进制与脚本，保留登录状态/配置。" || return 1
+    fi
+    stop_daemon
+    persist_remove_all >/dev/null 2>&1 || true
+    rm -f "$SOCKET" "$LOG"
+    safe_rm_dir "$BIN_DIR" || return 1
+    if [ "$with_state" = "1" ]; then
+        safe_rm_dir "$STATE_DIR" || return 1
+    fi
+    # 脚本自身与自更新备份一并删（正在运行的 sh 删自己没问题）；
+    # 保留配置时状态目录不动，下次 install 引导下载脚本后免授权。
+    case "$0" in
+        */tailscale-start.sh|tailscale-start.sh) rm -f "$0" "$0.bak" "$0.bak-old" "$0.bak-pre-1.3.1" ;;
+    esac
+    if [ "$with_state" = "1" ]; then
+        echo "已卸干净：服务、自启、二进制、脚本、登录状态/配置都删了。"
+    else
+        echo "已卸载：服务、自启、二进制、脚本已删；登录状态/配置保留在 $STATE_DIR，重装免重新授权。"
+    fi
+}
+
 cmd_status() {
     cur=$(current_version)
     pin=$(pinned_version)
@@ -1141,6 +1193,10 @@ case "$CMD" in
     rename)
         acquire_lock
         cmd_rename "${1:-}"
+        ;;
+    uninstall)
+        acquire_lock
+        cmd_uninstall "$@"
         ;;
     stop)
         acquire_lock

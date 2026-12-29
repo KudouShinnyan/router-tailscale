@@ -378,11 +378,17 @@ WSL 的 IP 在 NAT 后，局域网连不到时在 Windows 做端口转发
 
 ## 卸载
 
+默认保留登录状态/配置（重装免重新授权）：
+
 ```sh
-killall tailscale-small
-uci delete firewall.tailscale
-uci commit firewall
-rm -rf /data/tailscale /data/tailscale-bin /data/tailscale-start.sh
+sh /data/tailscale-start.sh uninstall
+# 等同 uninstall --keep-config：停服务、撤销自启、删二进制与脚本
+```
+
+卸干净连登录状态/配置一起删（须二次确认）：
+
+```sh
+sh /data/tailscale-start.sh uninstall --with-state --confirm-delete-state
 ```
 
 `/tmp` 里文件重启自动消失。
