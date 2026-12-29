@@ -4,7 +4,7 @@
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1
 # 存放模式 MODE：data=闪存持久（默认）/ tmp=RAM 重启重新下载，手动与自启都按这行。
 # 脚本版本语义化、与二进制版本独立：MAJOR 不兼容 / MINOR 新功能 / PATCH 修 bug，改行为须递增。
-SCRIPT_VERSION="1.3.2"
+SCRIPT_VERSION="1.3.3"
 MODE="data"
 
 CMD="${1:-start}"
@@ -645,8 +645,13 @@ cmd_check_update() {
         echo "$fail_msg" >&2
         return 1
     fi
-    echo "当前版本：${cur:-未安装}"
-    [ -n "$latest" ] && echo "最新版本：$latest"
+    # 已是最新版只列一个版本号；有新版/比最新还新才当前、最新都列
+    if [ "$status" = "up_to_date" ]; then
+        echo "当前版本：${cur:-未安装}（最新）"
+    else
+        echo "当前版本：${cur:-未安装}"
+        [ -n "$latest" ] && echo "最新版本：$latest"
+    fi
     [ -n "$pin" ] && echo "已锁定：$pin（update 不带版本仍跟随锁定，update latest 解除）"
     if [ "$script_avail" = "true" ]; then
         echo "脚本有新版：v$SCRIPT_VERSION -> v$script_latest（$0 self-update）"
