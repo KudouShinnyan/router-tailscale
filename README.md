@@ -57,11 +57,14 @@
 3. 选 6「固化 SSH」（`6 - Install permanent SSH`），重启后 SSH 还在。
    完事选 0 退出（`0 - Exit`）。
 4. 验证：`ssh root@<路由器IP>`，密码默认 `root` 或后台改过的。
-   WinSCP 选 SCP 也能连。
+   WinSCP 选 SCP 也能连（dropbear 无 sftp-server，SFTP 连不上正常）。
 
 不刷机、不影响原厂功能（实测机米家照常）；只是多一个 root SSH，
 不要把 22 端口映射到公网。其他设备按各自开 SSH 的方法来（原厂固件不一定都能开），
-拿到 root SSH 后后面的步骤通用。
+拿到 root SSH 后后面的步骤通用。这类机型 `/etc` 重启常不持久
+（authorized_keys、主机密钥会被冲），公钥登录配
+[RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter) 的
+`tools/router-ssh/` 开机恢复。开 SSH 的风险自担。
 
 ### 2. curl 拉脚本并首次运行
 
