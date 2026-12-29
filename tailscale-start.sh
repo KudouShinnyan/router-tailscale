@@ -4,7 +4,7 @@
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1
 # 存放模式 MODE：data=闪存持久（默认）/ tmp=RAM 重启重新下载，手动与自启都按这行。
 # 脚本版本语义化、与二进制版本独立：MAJOR 不兼容 / MINOR 新功能 / PATCH 修 bug，改行为须递增。
-SCRIPT_VERSION="1.3.0"
+SCRIPT_VERSION="1.3.1"
 MODE="data"
 
 CMD="${1:-start}"
@@ -176,28 +176,47 @@ release_base() {
 }
 
 fetch() {
+    # 超时可调：小文件（版本列表/sha256/脚本）走短超时逐个换源，
+    # 不让一个挂死的镜像把查更新拖到界面超时；大包下载保持长超时。
+    ct="${FETCH_CONNECT_TIMEOUT:-8}"; mt="${FETCH_MAX_TIME:-300}"
     if command -v curl >/dev/null 2>&1; then
-        curl -fL --connect-timeout 15 --max-time 300 -o "$2" "$1" 2>>"$LOG"
+        curl -fL --connect-timeout "$ct" --max-time "$mt" -o "$2" "$1" 2>>"$LOG"
     else
-        wget -T 30 -O "$2" "$1" 2>>"$LOG"
+        wget -T "$ct" -O "$2" "$1" 2>>"$LOG"
     fi
 }
-# 经镜像逐个试拉一个 URL 到文件
+# 经镜像逐个试拉一个 URL 到文件；$3=small 时每源短超时（连 4 秒/总 12 秒）
 fetch_mirrored() {
     url="$1"; dest="$2"
     for prefix in $MIRRORS; do
         if [ "$prefix" = "DIRECT" ]; then u="$url"; else u="${prefix}${url}"; fi
         rm -f "$dest"
-        fetch "$u" "$dest" && [ -s "$dest" ] && return 0
+        if [ "${3:-}" = "small" ]; then
+            _ct="${FETCH_CONNECT_TIMEOUT:-}"; _mt="${FETCH_MAX_TIME:-}"
+            FETCH_CONNECT_TIMEOUT=4; FETCH_MAX_TIME=12
+            fetch "$u" "$dest"; _rc=$?
+            FETCH_CONNECT_TIMEOUT="$_ct"; FETCH_MAX_TIME="$_mt"
+            [ "$_rc" = "0" ] && [ -s "$dest" ] && return 0
+        else
+            fetch "$u" "$dest" && [ -s "$dest" ] && return 0
+        fi
     done
     rm -f "$dest"
     return 1
+}
+# sha256：小米原厂 busybox 常没 sha256sum，退 openssl；都没有打印空
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" 2>/dev/null | cut -d' ' -f1
+    elif command -v openssl >/dev/null 2>&1; then
+        openssl dgst -sha256 "$1" 2>/dev/null | awk '{print $NF}'
+    fi
 }
 fetch_sha256() {
     base=$(release_base "$1")
     tmp="$BIN_DIR/.sha256.tmp.$$"
     mkdir -p "$BIN_DIR"
-    if fetch_mirrored "${base}/${ASSET}.sha256" "$tmp"; then
+    if fetch_mirrored "${base}/${ASSET}.sha256" "$tmp" small; then
         got=$(cut -d' ' -f1 < "$tmp" 2>/dev/null)
         rm -f "$tmp"
         [ "${#got}" -eq 64 ] && { echo "$got"; return 0; }
@@ -208,17 +227,22 @@ fetch_sha256() {
 # 版本列表：每行 "vX.Y.Z arch1,arch2,..."，新到旧
 fetch_versions() {
     tmp="/tmp/tailscale-versions.$$.json"
-    fetch_mirrored "$RELEASES_API" "$tmp" || return 1
+    fetch_mirrored "$RELEASES_API" "$tmp" small || return 1
+    # GitHub API 是带空格的 pretty JSON（"tag_name": "..."），
+    # 镜像也可能压成紧凑格式，两种都要认
     awk 'BEGIN{RS=","}
-        /"tag_name":"router-tailscale-v/ {
+        /"tag_name"[ ]*:[ ]*"router-tailscale-v/ {
             if (ver != "") print ver, archs
-            line=$0; sub(/.*"tag_name":"router-tailscale-/,"",line); sub(/".*/,"",line)
+            line=$0; sub(/.*"tag_name"[ ]*:[ ]*"router-tailscale-/,"",line); sub(/".*/,"",line)
             ver=line; archs=""
             next
         }
-        /"name":"tailscale-small-/ {
-            line=$0; sub(/.*"name":"tailscale-small-/,"",line); sub(/".*/,"",line)
-            if (line !~ /\.sha256$/ && ver != "") archs = archs (archs==""?"":",") line
+        /"name"[ ]*:[ ]*"tailscale-small-/ {
+            line=$0; sub(/.*"name"[ ]*:[ ]*"tailscale-small-/,"",line); sub(/".*/,"",line)
+            # 注意别写 archs (cond?"":",") line 拼接：busybox awk 会当函数调用报错
+            if (line !~ /\.sha256$/ && ver != "") {
+                if (archs == "") archs = line; else archs = archs "," line
+            }
         }
         END{ if (ver != "") print ver, archs }' "$tmp"
     rc=$?
@@ -244,9 +268,9 @@ download_to() {
             fetch "$url" "$dest" || { log "fetch failed, next source"; continue; }
             size=$(wc -c < "$dest" 2>/dev/null || echo 0)
             if [ "$size" -le 1000000 ]; then log "too small ($size bytes), next source"; continue; fi
-            if [ -n "$want" ] && command -v sha256sum >/dev/null 2>&1; then
-                got=$(sha256sum "$dest" | cut -d' ' -f1)
-                if [ "$got" != "$want" ]; then log "sha256 mismatch, next source"; continue; fi
+            if [ -n "$want" ]; then
+                got=$(sha256_file "$dest")
+                if [ -n "$got" ] && [ "$got" != "$want" ]; then log "sha256 mismatch, next source"; continue; fi
             fi
             chmod +x "$dest"
             if ! "$dest" --version >/dev/null 2>&1; then log "not executable, next source"; continue; fi
@@ -388,9 +412,9 @@ ensure_binary() {
     fi
     # 跟随最新版：sha256 对不上才换，拉不到 sha 就用现有的
     want=$(fetch_sha256 latest) || want=""
-    if [ -n "$want" ] && command -v sha256sum >/dev/null 2>&1; then
-        got=$(sha256sum "$DAEMON" | cut -d' ' -f1)
-        if [ "$got" != "$want" ]; then
+    if [ -n "$want" ]; then
+        got=$(sha256_file "$DAEMON")
+        if [ -n "$got" ] && [ "$got" != "$want" ]; then
             log "newer tailscale-small available, updating before start"
             switch_version latest 0 || log "update failed, start with existing binary"
         fi
@@ -528,11 +552,11 @@ cmd_versions() {
     cur=$(current_version)
     pin=$(pinned_version)
     list=$(fetch_versions) || {
-        if want_json "${1:-}"; then echo '{"error":"fetch_versions_failed"}'; else echo "拉不到版本列表（网络/镜像不通），可直接 update vX.Y.Z 指定版本。" >&2; fi
+        if want_json "${1:-}"; then echo '{"error":"fetch_versions_failed"}'; else echo "拉不到版本列表：直连和镜像站都试过了，连不上或超时。可直接 update vX.Y.Z 指定版本。" >&2; fi
         return 1
     }
     [ -n "$list" ] || {
-        if want_json "${1:-}"; then echo '{"error":"versions_empty"}'; else echo "版本列表为空。" >&2; fi
+        if want_json "${1:-}"; then echo '{"error":"versions_empty"}'; else echo "版本列表为空：源连上了但没解析到版本，稍后再试。" >&2; fi
         return 1
     }
     if want_json "${1:-}"; then
@@ -581,9 +605,10 @@ cmd_check_update() {
     if [ -z "$latest" ]; then
         # 列表拉不到时退而比对 latest 的 sha256
         want=$(fetch_sha256 latest) || want=""
-        if [ -n "$want" ] && [ -x "$DAEMON" ] && command -v sha256sum >/dev/null 2>&1; then
-            got=$(sha256sum "$DAEMON" | cut -d' ' -f1)
-            if [ "$got" = "$want" ]; then status="up_to_date"; avail="false"; else status="update_available"; avail="true"; fi
+        if [ -n "$want" ] && [ -x "$DAEMON" ]; then
+            got=$(sha256_file "$DAEMON")
+            if [ -n "$got" ] && [ "$got" = "$want" ]; then status="up_to_date"; avail="false";
+            elif [ -n "$got" ]; then status="update_available"; avail="true"; fi
         fi
     elif [ "$cur" = "$latest" ]; then
         status="up_to_date"; avail="false"
@@ -601,15 +626,21 @@ cmd_check_update() {
         fi
     fi
     rm -f "$cand"
+    fail_msg="查更新失败：直连和镜像站都试过了，连不上或超时，当前 ${cur:-未安装} 没变，稍后再试。"
     if want_json "${1:-}"; then
+        if [ "$status" = "unknown" ]; then
+            printf '{"current":%s,"latest":%s,"pinned":%s,"status":"%s","update_available":%s,"script_current":"%s","script_latest":%s,"script_update_available":%s,"error":"check_failed","message":"%s"}\n' \
+                "$(json_str "$cur")" "$(json_str "$latest")" "$(json_str "$pin")" "$status" "$avail" \
+                "$SCRIPT_VERSION" "$(json_str "$script_latest")" "$script_avail" "$(json_escape "$fail_msg")"
+            return 1
+        fi
         printf '{"current":%s,"latest":%s,"pinned":%s,"status":"%s","update_available":%s,"script_current":"%s","script_latest":%s,"script_update_available":%s}\n' \
             "$(json_str "$cur")" "$(json_str "$latest")" "$(json_str "$pin")" "$status" "$avail" \
             "$SCRIPT_VERSION" "$(json_str "$script_latest")" "$script_avail"
-        [ "$status" = "unknown" ] && return 1
         return 0
     fi
     if [ "$status" = "unknown" ]; then
-        echo "查不到最新版（网络/镜像不通），当前 ${cur:-未安装}。" >&2
+        echo "$fail_msg" >&2
         return 1
     fi
     echo "当前版本：${cur:-未安装}"
@@ -619,6 +650,8 @@ cmd_check_update() {
         echo "脚本有新版：v$SCRIPT_VERSION -> v$script_latest（$0 self-update）"
     elif [ -n "$script_latest" ]; then
         echo "脚本版本：v$SCRIPT_VERSION（最新）"
+    else
+        echo "脚本版本没查到：直连和镜像站都试过了，连不上或超时，不影响上面的判断。"
     fi
     case "$status" in
         up_to_date) echo "已是最新版。" ;;
@@ -706,12 +739,13 @@ fetch_script() {
     fs_ge="/tmp/tailscale-script-ge.$$.sh"
     rm -f "$fs_gh" "$fs_ge"
     fs_have_gh=0; fs_have_ge=0
-    fetch_mirrored "$SCRIPT_URL_GITHUB" "$fs_gh" && fs_have_gh=1
+    fetch_mirrored "$SCRIPT_URL_GITHUB" "$fs_gh" small && fs_have_gh=1
+    FETCH_CONNECT_TIMEOUT=4; FETCH_MAX_TIME=12
     fetch "$SCRIPT_URL_GITEE" "$fs_ge" && [ -s "$fs_ge" ] && fs_have_ge=1
+    FETCH_CONNECT_TIMEOUT=""; FETCH_MAX_TIME=""
     if [ "$fs_have_gh" = "1" ] && [ "$fs_have_ge" = "1" ]; then
-        if command -v sha256sum >/dev/null 2>&1; then
-            h1=$(sha256sum "$fs_gh" | cut -d' ' -f1)
-            h2=$(sha256sum "$fs_ge" | cut -d' ' -f1)
+        h1=$(sha256_file "$fs_gh"); h2=$(sha256_file "$fs_ge")
+        if [ -n "$h1" ] && [ -n "$h2" ]; then
             if [ "$h1" != "$h2" ]; then
                 echo "GitHub 与 Gitee 两份脚本不一致（可能一边还没同步），先不更新。" >&2
                 rm -f "$fs_gh" "$fs_ge"
@@ -720,10 +754,10 @@ fetch_script() {
         fi
         cp "$fs_gh" "$fs_dest" || return 1
     elif [ "$fs_have_gh" = "1" ]; then
-        echo "提醒：Gitee 来源拉不到，只按 GitHub 一份更新。" >&2
+        echo "提醒：Gitee 来源拉不到，只按 GitHub 一份判断。" >&2
         cp "$fs_gh" "$fs_dest" || return 1
     elif [ "$fs_have_ge" = "1" ]; then
-        echo "提醒：GitHub 来源拉不到，只按 Gitee 一份更新。" >&2
+        echo "提醒：GitHub 来源拉不到，只按 Gitee 一份判断。" >&2
         cp "$fs_ge" "$fs_dest" || return 1
     else
         rm -f "$fs_gh" "$fs_ge"

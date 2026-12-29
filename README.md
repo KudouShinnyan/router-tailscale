@@ -88,8 +88,11 @@ curl -L -o /data/tailscale-start.sh https://raw.githubusercontent.com/KudouShinn
 
 脚本下载对应架构包时先直连 GitHub，不通逐个换镜像
 （mirror.ghproxy.com、gh-proxy.com、ghfast.top、ghproxy.net），
-校验体积、sha256（拉 Release 附带的对应架构 `.sha256`）、
-可执行性，不过换下一个源。镜像列表 `MIRRORS` 可环境变量覆盖；
+校验体积、sha256（拉 Release 附带的对应架构 `.sha256`，没
+sha256sum 的固件退 openssl）、可执行性，不过换下一个源。
+查更新/版本列表/脚本自查这类小文件同样逐个换源且每源短超时，
+全失败明说「直连和镜像站都试过了，连不上或超时」，不报未知。
+镜像列表 `MIRRORS` 可环境变量覆盖；
 默认拉 latest，`RELEASE_TAG=router-tailscale-v1.106.7` 可锁定版本。
 
 ### 3. 两次授权（两个不同链接，都只在第一次）
