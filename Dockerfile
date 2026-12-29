@@ -31,6 +31,8 @@ RUN set -eu; \
     chmod +x /tailscale-small
 
 FROM alpine:3.20
+# 自有标签：RuiNyanRouter 的 Tailscale 卡片靠它认同机 Docker 版（认标签不认名字）
+LABEL ruinyan.managed="true"
 RUN apk add --no-cache ca-certificates
 COPY --from=download /tailscale-small /usr/local/bin/tailscale-small
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh

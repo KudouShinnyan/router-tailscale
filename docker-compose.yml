@@ -6,6 +6,9 @@ services:
   router-tailscale:
     image: ghcr.io/kudoushinnyan/router-tailscale:latest
     container_name: router-tailscale
+    labels:
+      # 自有标签：RuiNyanRouter 卡片靠它认同机 Docker 版（镜像已带，compose 再写一份防换镜像丢）
+      - "ruinyan.managed=true"
     restart: unless-stopped
     volumes:
       # 登录状态持久化，重启/升级不用重新授权

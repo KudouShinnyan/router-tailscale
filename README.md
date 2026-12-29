@@ -273,6 +273,14 @@ tag，如 `ghcr.io/kudoushinnyan/router-tailscale:v1.106.7`，可用版本在
 镜像由 GitHub Actions 在 Docker 相关文件变更、每天巡检到 Release
 新版时自动构建推送 GHCR。
 
+镜像与 compose 示例都带自有标签 `ruinyan.managed=true`：
+[RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter)
+（路由器轻量工具全家桶）的 Tailscale 卡片靠这个标签认同机
+Docker 版——认标签不认名字，显示「Docker 版已安装」不另装
+原生版，更新拉镜像重建保留登录卷、卸载默认保留卷。自己
+`docker run` 起的容器也建议带上 `--label ruinyan.managed=true`，
+没标签的同镜像容器卡片只报告、不接管。
+
 ## 使用方（国外机器）
 
 使用方机器第一次加入同一 tailnet 时单独出批准链接给主人点
