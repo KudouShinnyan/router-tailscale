@@ -410,3 +410,8 @@ Actions 每日查官方新版自动多架构编译发 Release。Docker 镜像
 不是网络不通。下载脚本/二进制用路由器自带 `curl -L -o`（见流程
 第 2 节）。同理 busybox 可能没有 `sha256sum`，校验改用
 `openssl dgst -sha256 <文件>`，和 Release 附带 `.sha256` 对比。
+
+## 许可证
+
+Apache-2.0，见 LICENSE。署名 Copyright © KudouShinnyan (RuiNyan / 锐喵)；
+锐喵 / RuiNyan 名字与品牌不随代码授权，代码可抄、品牌不可冒充，见 NOTICE。
