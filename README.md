@@ -48,20 +48,10 @@
 
 ## 流程（实测跑通）
 
-### 1. 开 SSH 并固化（小米实测例子）
+### 1. 开 SSH 并固化
 
-1. 电脑连路由器 Wi-Fi/网线，下载 XMiR-Patcher
-   （GitHub 搜 `openwrt-xiaomi/xmir-patcher`），运行 `run.bat`。
-2. 选 2「连接设备」（`2 - Connect to device (install exploit)`），
-   输入路由器后台密码开启 SSH。IP 非默认先选 1（`1 - Set IP-address`）。
-3. 选 6「固化 SSH」（`6 - Install permanent SSH`），重启后 SSH 还在。
-   完事选 0 退出（`0 - Exit`）。
-4. 验证：`ssh root@<路由器IP>`，密码默认 `root` 或后台改过的。
-   WinSCP 选 SCP 也能连（dropbear 无 sftp-server，SFTP 连不上正常）。
-
-不刷机、不影响原厂功能（实测机米家照常）；只是多一个 root SSH，
-不要把 22 端口映射到公网。其他设备按各自开 SSH 的方法来（原厂固件不一定都能开），
-拿到 root SSH 后后面的步骤通用。这类机型 `/etc` 重启常不持久
+按下面折叠里对应固件的流程开 SSH，拿到 root SSH 后后面的步骤通用。
+这类机型 `/etc` 重启常不持久
 （authorized_keys、主机密钥会被冲），公钥登录可用本脚本自带的
 SSH 自动恢复（可选，默认关，不装 RuiNyanRouter 也能用）：
 
@@ -81,7 +71,7 @@ SSH 自动恢复（可选，默认关，不装 RuiNyanRouter 也能用）：
 
 
 <details>
-<summary><b>其他固件怎么开 SSH（Padavan / OpenWrt / 极路由 / 通用 Linux，点开看）</b></summary>
+<summary><b>各固件怎么开 SSH（小米 / Padavan / OpenWrt / 极路由 / 通用 Linux，点开看）</b></summary>
 
 <details>
 <summary>小米 AX3000T 原厂固件（XMiR-Patcher，实测）</summary>
