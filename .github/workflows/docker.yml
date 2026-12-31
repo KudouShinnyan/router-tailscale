@@ -80,6 +80,7 @@ jobs:
           build-args: |
             VERSION=${{ steps.check.outputs.version }}
           push: true
+          provenance: false
           tags: |
             ${{ steps.check.outputs.image }}:latest
             ${{ steps.check.outputs.image }}:${{ steps.check.outputs.version }}
