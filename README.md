@@ -53,7 +53,7 @@
 按下面折叠里对应固件的流程开 SSH，拿到 root SSH 后后面的步骤通用。
 
 <details>
-<summary><b>开 SSH 流程（小米 / Padavan / OpenWrt / 极路由 / 通用 Linux，点开看）</b></summary>
+<summary><b>开 SSH 流程（小米 / Padavan / OpenWrt / 极路由 / K2P / 梅林 / 通用 Linux，点开看）</b></summary>
 
 <details>
 <summary>小米 AX3000T 原厂固件（XMiR-Patcher，实测）</summary>
@@ -89,6 +89,34 @@
 1. 原厂固件 SSH 默认关，用社区工具 hiwifi-ssh-launcher（GitHub 搜 `imcdd/hiwifi-ssh-launcher`）在局域网电脑运行，按提示填路由器 IP（默认 `192.168.199.1`）回车临时打开 22 端口。固件太旧开不了时先升级官方固件到 1.4.x 再试。
 2. 打开后有时间限制（约 5 分钟自动关），马上连接：`ssh root@192.168.199.1`，密码为后台管理密码。老 dropbear 算法兼容参数：`ssh -oKexAlgorithms=+diffie-hellman-group14-sha1 -oHostKeyAlgorithms=+ssh-rsa -oPubkeyAcceptedAlgorithms=+ssh-rsa root@192.168.199.1`。
 3. 要长期用：连上后往 `/etc/rc.local` 加一行 `/usr/sbin/dropbear -P /var/run/dropbear.1.pid -p 1022`，重启后用 1022 端口连；或刷 OpenWrt/Padavan 后按上面对应流程。
+</details>
+
+<details>
+<summary>斐讯 K2P 官方固件</summary>
+
+官方固件没有 SSH 开关，常见路子是先开 telnet 再装 dropbear，分版本：
+
+1. 官改固件：高级设置里直接打开 telnet/SSH，SSH 用户名 `admin`，密码为后台密码，连 `192.168.2.1`。
+2. 官方固件 V22.5.7.85 及以前：配置文件恢复法开 telnet（按 WAN 口 MAC 生成配置文件，后台恢复配置，重启后 telnet 连 `192.168.2.1`）；之后版本加密方式变了，此法失效，改刷官改或 Breed 后再开。
+3. telnet 进去后装 SSH：`opkg install` 对应 mt7621 的 dropbear 包，`/etc/init.d/dropbear enable`，`passwd root` 设密码，`/etc/init.d/dropbear start`，之后 `ssh root@192.168.2.1`。装好 SSH 建议关 telnet（无密码风险）。
+4. 金色博通版（B1/B2）与银色版（A1/A2）固件不通用，刷官改/Breed 前先分清版本。
+</details>
+
+<details>
+<summary>梅林（Asuswrt-Merlin，华硕等）</summary>
+
+1. 后台（常见 `192.168.50.1` 或 `router.asus.com`）系统管理 → 系统设置 → 启用 SSH 选 `LAN only`，端口默认 22，应用本页面设置。
+2. 同页 Enable JFFS custom scripts and configs 选「是」（脚本自启用）。
+3. 验证 `ssh admin@192.168.50.1`（用户名为后台登录名），密码为后台密码。持久目录 `/jffs`。
+</details>
+
+<details>
+<summary>小米老机型开发版固件（mini / 3G / Pro 等）</summary>
+
+1. 先刷对应机型开发版 ROM（稳定版不支持开 SSH）。
+2. 米家/MiWiFi App 绑定路由器后，打开 `d.miwifi.com/rom/ssh` 下载 SSH 工具包，记下页面给的 root 密码。
+3. 工具包 bin 改名 `miwifi_ssh.bin` 放 FAT32 U 盘根目录（删掉其他 bin），断电插 U 盘，按住 reset 通电，黄灯闪烁松手，自动重启后蓝灯。
+4. 验证 `ssh root@192.168.31.1`，密码为下载页给的那串；老 dropbear 可能要加 `-oKexAlgorithms=+diffie-hellman-group1-sha1`。
 </details>
 
 <details>
