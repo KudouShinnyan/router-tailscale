@@ -130,6 +130,8 @@
 开 SSH 风险自担，不要把 22 端口映射到公网。
 </details>
 
+持久目录按固件选，脚本会逐个试写探测（小米/OpenWrt `/data`、Padavan `/etc/storage`、梅林 `/jffs`、Entware `/opt`），tmpfs/ramfs 不算持久、写不进不用；都没有才退 `/tmp` 并明说重启不保留。拉脚本时放探测到的目录（下面以 `/data` 为例，Padavan 换 `/etc/storage`）。
+
 ### 2. curl 拉脚本并首次运行
 
 路由器自带 `wget` 不支持 https，用 `curl`。SSH 登录后整段跑
@@ -481,8 +483,7 @@ sh /data/tailscale-start.sh uninstall --with-state --confirm-delete-state
 ## 说明
 
 `tailscale-small` 由官方 Tailscale 源码（BSD-3-Clause）裁剪编译，
-上游：https://github.com/tailscale/tailscale 。本仓库脚本与文档供自用参考，
-刷机/开 SSH 的风险自担。
+上游：https://github.com/tailscale/tailscale 。本仓库脚本与文档供自用参考。
 
 ## 多架构与功能开关
 

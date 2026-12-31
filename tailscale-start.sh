@@ -4,7 +4,7 @@
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1
 # 存放模式 MODE：data=闪存持久（默认）/ tmp=RAM 重启重新下载，手动与自启都按这行。
 # 脚本版本语义化、与二进制版本独立：MAJOR 不兼容 / MINOR 新功能 / PATCH 修 bug，改行为须递增。
-SCRIPT_VERSION="1.4.0"
+SCRIPT_VERSION="1.5.0"
 MODE="data"
 
 CMD="${1:-start}"
@@ -34,12 +34,25 @@ if [ "$CMD" = "start" ] && [ -z "${TAILSCALE_START_BG:-}" ] && [ -z "${TAILSCALE
     exit 0
 fi
 
+# 持久目录探测：按固件常见位置逐个试写，tmpfs/ramfs 不算持久，不拿不能用的目录。
+# 顺序：小米/OpenWrt /data、Padavan /etc/storage、梅林 /jffs、Entware /opt、外置 /mnt/*。
+probe_persist_dir() {
+    for d in /data /etc/storage /jffs /opt /mnt/sda1 /mnt/usb; do
+        [ -d "$d" ] || continue
+        fstype=$(awk -v m="$d" '$2==m{print $3}' /proc/mounts 2>/dev/null | tail -n 1)
+        case "$fstype" in tmpfs|ramfs) continue ;; esac
+        probe="$d/.ruinyan-probe.$$"
+        if ( : > "$probe" ) 2>/dev/null; then rm -f "$probe"; echo "$d"; return 0; fi
+    done
+    return 1
+}
+PERSIST_BASE="${TAILSCALE_PERSIST_BASE:-$(probe_persist_dir || echo /tmp)}"
 case "$MODE" in
-    data) BIN_DIR="${TAILSCALE_BIN_DIR:-/data/tailscale-bin}" ;;
+    data) BIN_DIR="${TAILSCALE_BIN_DIR:-$PERSIST_BASE/tailscale-bin}" ;;
     tmp)  BIN_DIR="${TAILSCALE_BIN_DIR:-/tmp/tailscale-bin}" ;;
     *) echo "unknown MODE: $MODE (data|tmp)" >&2; exit 1 ;;
 esac
-STATE_DIR="${TAILSCALE_STATE_DIR:-/data/tailscale}"
+STATE_DIR="${TAILSCALE_STATE_DIR:-$PERSIST_BASE/tailscale}"
 SOCKET="${TAILSCALE_SOCKET:-/tmp/tailscaled.sock}"
 LOG="${TAILSCALE_LOG:-/tmp/tailscale-start.log}"
 DAEMON="$BIN_DIR/tailscale-small"
@@ -955,10 +968,7 @@ detect_methods() {
     command -v crontab >/dev/null 2>&1 && METHODS="$METHODS cron"
     METHODS=$(echo "$METHODS" | sed 's/^ //')
     RECOMMENDED=$(echo "$METHODS" | cut -d' ' -f1)
-    PERSIST_DIR=""
-    for d in /data /jffs /opt; do
-        if [ -d "$d" ] && [ -w "$d" ]; then PERSIST_DIR="$d"; break; fi
-    done
+    PERSIST_DIR="$(probe_persist_dir || true)"
 }
 method_reason() {
     case "$1" in
@@ -1154,7 +1164,7 @@ cmd_persist() {
 # RuiNyanRouter 的 tools/router-ssh 完全同一套（/data/router-ssh/ +
 # firewall.router_ssh），两边装哪个都行、重复 enable 幂等、不冲突；
 # disable 摘的是同一登记，装了 RuiNyanRouter 的注意这点。 ----
-SSH_PERSIST_DIR="${ROUTER_SSH_DIR:-/data/router-ssh}"
+SSH_PERSIST_DIR="${ROUTER_SSH_DIR:-$PERSIST_BASE/router-ssh}"
 SSH_AUTH_TARGET="${SSH_AUTHORIZED_KEYS_TARGET:-/etc/dropbear/authorized_keys}"
 SSH_HOSTKEY_DIR="${SSH_HOSTKEY_TARGET_DIR:-/etc/dropbear}"
 SSH_OPENSSH_DIR="${SSH_OPENSSH_HOSTKEY_DIR:-/etc/ssh}"
@@ -1167,7 +1177,7 @@ ssh_persist_write_restore() {
 # 与 RuiNyanRouter tools/router-ssh 同一套目录/登记，可互换。
 # --dry-run 只打印将恢复什么，不建目录、不复制、不改权限。
 set -u
-DIR="${ROUTER_SSH_DIR:-/data/router-ssh}"
+DIR="${ROUTER_SSH_DIR:-$PERSIST_BASE/router-ssh}"
 AUTH_TARGET="${SSH_AUTHORIZED_KEYS_TARGET:-/etc/dropbear/authorized_keys}"
 HOSTKEY_TARGET_DIR="${SSH_HOSTKEY_TARGET_DIR:-/etc/dropbear}"
 OPENSSH_TARGET_DIR="${SSH_OPENSSH_HOSTKEY_DIR:-/etc/ssh}"
