@@ -79,6 +79,57 @@ SSH 自动恢复（可选，默认关，不装 RuiNyanRouter 也能用）：
 装完请重启一次确认 SSH 还能连、主机密钥指纹没变。
 开 SSH 的风险自担。
 
+
+<details>
+<summary><b>其他固件怎么开 SSH（Padavan / OpenWrt / 极路由 / 通用 Linux，点开看）</b></summary>
+
+<details>
+<summary>小米 AX3000T 原厂固件（XMiR-Patcher，实测）</summary>
+
+1. 电脑连路由器，下载 XMiR-Patcher（GitHub 搜 `openwrt-xiaomi/xmir-patcher`），Windows 运行 `run.bat`，macOS/Linux 运行 `./run.sh`（需 Python 3.8+）。
+2. IP 非默认 `192.168.31.1` 先选 `1 - Set IP-address` 改 IP。
+3. 选 `2 - Connect to device (install exploit)`，输入路由器后台管理密码，临时开启 SSH。
+4. 选 `6 - Install permanent SSH` 固化，重启后 SSH 还在；选 `0` 退出。
+5. 验证 `ssh root@192.168.31.1`，密码默认 `root`。WinSCP 选 SCP（dropbear 无 sftp-server）。
+</details>
+
+<details>
+<summary>Padavan（老毛子，如 K2P）</summary>
+
+1. 登录后台（常见默认 `192.168.123.1`，账号密码常见 `admin/admin`，以固件为准）。
+2. 系统管理 → 服务 → 启用 SSH 服务，端口默认 22，保存应用。
+3. 验证 `ssh root@192.168.123.1`，密码为后台管理员密码（改过后台密码就用新密码；部分固件需先在管理员设置改一次密码才生效）。
+4. 持久目录常用 `/etc/storage`，脚本与状态放那里重启不丢。
+</details>
+
+<details>
+<summary>OpenWrt</summary>
+
+1. 官方 OpenWrt 默认已开 dropbear SSH（LAN 侧 22 端口），首次先在 LuCI（`192.168.1.1`）或 telnet/串口给 root 设密码：LuCI 系统 → 管理权 → 设置密码，或命令行 `passwd`。
+2. 没开时 LuCI 系统 → 管理权 → SSH 访问确认启用、端口 22、接口选 LAN；或命令行 `/etc/init.d/dropbear enable && /etc/init.d/dropbear start`。
+3. 验证 `ssh root@192.168.1.1`。公钥在 LuCI 系统 → 管理权 → SSH 密钥添加。
+4. 不要把 22 端口开放到 WAN/公网。
+</details>
+
+<details>
+<summary>极路由（HiWiFi，如极路由2 HC5761）</summary>
+
+1. 原厂固件 SSH 默认关，用社区工具 hiwifi-ssh-launcher（GitHub 搜 `imcdd/hiwifi-ssh-launcher`）在局域网电脑运行，按提示填路由器 IP（默认 `192.168.199.1`）回车临时打开 22 端口。固件太旧开不了时先升级官方固件到 1.4.x 再试。
+2. 打开后有时间限制（约 5 分钟自动关），马上连接：`ssh root@192.168.199.1`，密码为后台管理密码。老 dropbear 算法兼容参数：`ssh -oKexAlgorithms=+diffie-hellman-group14-sha1 -oHostKeyAlgorithms=+ssh-rsa -oPubkeyAcceptedAlgorithms=+ssh-rsa root@192.168.199.1`。
+3. 要长期用：连上后往 `/etc/rc.local` 加一行 `/usr/sbin/dropbear -P /var/run/dropbear.1.pid -p 1022`，重启后用 1022 端口连；或刷 OpenWrt/Padavan 后按上面对应流程。
+</details>
+
+<details>
+<summary>通用 Linux（NAS / 软路由 / 服务器）</summary>
+
+1. Debian/Ubuntu：`sudo apt install openssh-server && sudo systemctl enable --now ssh`。
+2. 其他发行版装 openssh-server 后启用 sshd 服务；确认防火墙放行 22（或自定端口）。
+3. 验证 `ssh <用户>@<IP>`；公钥加到 `~/.ssh/authorized_keys`（目录 700、文件 600）。
+</details>
+
+开 SSH 风险自担，不要把 22 端口映射到公网。
+</details>
+
 ### 2. curl 拉脚本并首次运行
 
 路由器自带 `wget` 不支持 https，用 `curl`。SSH 登录后整段跑
