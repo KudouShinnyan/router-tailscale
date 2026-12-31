@@ -4,7 +4,7 @@
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1
 # 存放模式 MODE：data=闪存持久（默认）/ tmp=RAM 重启重新下载，手动与自启都按这行。
 # 脚本版本语义化、与二进制版本独立：MAJOR 不兼容 / MINOR 新功能 / PATCH 修 bug，改行为须递增。
-SCRIPT_VERSION="1.5.0"
+SCRIPT_VERSION="1.6.0"
 MODE="data"
 
 CMD="${1:-start}"
@@ -28,7 +28,10 @@ set -- $ARGS
 if [ "$CMD" = "start" ] && [ -z "${TAILSCALE_START_BG:-}" ] && [ -z "${TAILSCALE_START_FOREGROUND:-}" ] && [ ! -t 0 ]; then
     case "$0" in
         *tailscale-start.sh) SELF="$0" ;;
-        *) SELF="/data/tailscale-start.sh" ;;
+        *) SELF="/tmp/tailscale-start.sh"
+           for d in /data /etc/storage /jffs /opt; do
+               [ -x "$d/tailscale-start.sh" ] && { SELF="$d/tailscale-start.sh"; break; }
+           done ;;
     esac
     ( TAILSCALE_START_BG=1 "$SELF" >>/tmp/tailscale-start.log 2>&1 </dev/null & )
     exit 0
@@ -80,6 +83,39 @@ ACCEPT_DNS="${ACCEPT_DNS:-}"
 HOSTNAME_ARG="${TAILSCALE_HOSTNAME:-}"
 
 log() { echo "[tailscale-start] $*" >> "$LOG" 2>/dev/null; echo "[tailscale-start] $*"; }
+
+# 自复制到持久目录：curl 先拉到 /tmp 跑（所有固件通用），装/启动时把自身
+# 复制到探测到的持久目录，安装日志写清位置；已在持久目录则跳过。
+self_abs_path() {
+    case "$0" in /*) echo "$0" ;; *) echo "$(pwd)/$0" ;; esac
+}
+ver_gt() { # $1 > $2 ?
+    awk -v a="$1" -v b="$2" 'BEGIN{split(a,x,".");split(b,y,".");for(i=1;i<=3;i++){if(x[i]+0>y[i]+0)exit 0;if(x[i]+0<y[i]+0)exit 1}exit 1}'
+}
+self_copy_to_persist() {
+    src=$(self_abs_path)
+    dest="$PERSIST_BASE/tailscale-start.sh"
+    [ "$src" = "$dest" ] && return 0
+    if [ "$PERSIST_BASE" = "/tmp" ]; then
+        log "没探测到持久目录，脚本只在 /tmp（$src），重启不保留；装外置存储或手动放持久目录。"
+        return 0
+    fi
+    if [ -f "$dest" ]; then
+        cmp -s "$src" "$dest" 2>/dev/null && { log "脚本已在持久目录：$dest"; return 0; }
+        dest_ver=$(sed -n 's/^SCRIPT_VERSION="\([^"]*\)".*/\1/p' "$dest" | head -n 1)
+        if [ -n "$dest_ver" ] && ver_gt "$dest_ver" "$SCRIPT_VERSION"; then
+            log "持久目录已有更新版脚本 v$dest_ver（$dest），不覆盖；日常用那个跑。"
+            return 0
+        fi
+    fi
+    tmp="$dest.new.$$"
+    if cp "$src" "$tmp" 2>/dev/null && chmod +x "$tmp" && mv "$tmp" "$dest" 2>/dev/null; then
+        log "脚本已复制到持久目录：$dest（之后日常管理、开机自启都用这个路径，/tmp 那份重启会没）"
+    else
+        rm -f "$tmp"
+        log "脚本复制到 $dest 失败，先用当前这份 $src 跑；重启后需重新拉取。"
+    fi
+}
 # JSON 输出（给界面/脚本解析，字段只增不改名）
 json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 json_str() {
@@ -952,10 +988,11 @@ PERSIST_FILE="$STATE_DIR/persist-method"
 BOOT_GUARD_FILE="$STATE_DIR/boot-guard"
 PERSIST_MIN_UPTIME="${PERSIST_MIN_UPTIME:-600}"
 self_path() {
-    case "$0" in
-        /*) echo "$0" ;;
-        *) echo "$(pwd)/$0" ;;
-    esac
+    # 开机自启登记指向持久目录那份（/tmp 那份重启就没）
+    if [ "$PERSIST_BASE" != "/tmp" ] && [ -x "$PERSIST_BASE/tailscale-start.sh" ]; then
+        echo "$PERSIST_BASE/tailscale-start.sh"; return
+    fi
+    self_abs_path
 }
 detect_methods() {
     METHODS=""
@@ -1339,7 +1376,7 @@ cmd_detect() {
 case "$CMD" in
     help|-h|--help) usage ;;
     detect) cmd_detect "${1:-}" ;;
-    persist) acquire_lock; cmd_persist "$@" ;;
+    persist) acquire_lock; self_copy_to_persist; cmd_persist "$@" ;;
     ssh-persist) acquire_lock; cmd_ssh_persist "$@" ;;
     versions) cmd_versions "${1:-}" ;;
     check-update) cmd_check_update "${1:-}" ;;
@@ -1347,12 +1384,14 @@ case "$CMD" in
     self-update) acquire_lock; cmd_self_update "$@" ;;
     start)
         acquire_lock
+        self_copy_to_persist
         if [ ! -t 0 ]; then boot_guard_check || exit 1; fi
         wait_network
         start_service
         ;;
     install|update)
         acquire_lock
+        self_copy_to_persist
         cmd_install_update "${1:-latest}"
         ;;
     rename)

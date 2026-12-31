@@ -130,7 +130,7 @@
 开 SSH 风险自担，不要把 22 端口映射到公网。
 </details>
 
-持久目录按固件选，脚本会逐个试写探测（小米/OpenWrt `/data`、Padavan `/etc/storage`、梅林 `/jffs`、Entware `/opt`），tmpfs/ramfs 不算持久、写不进不用；都没有才退 `/tmp` 并明说重启不保留。拉脚本时放探测到的目录（下面以 `/data` 为例，Padavan 换 `/etc/storage`）。
+拉脚本统一先放 `/tmp`（所有固件都有，不用管持久目录在哪）；脚本运行时自己探测持久目录（小米/OpenWrt `/data`、Padavan `/etc/storage`、梅林 `/jffs`、Entware `/opt`，逐个试写、tmpfs/ramfs 不算持久），把自身复制过去，安装日志会写清复制到的位置；都没有才只留 `/tmp` 并明说重启不保留。
 
 ### 2. curl 拉脚本并首次运行
 
@@ -138,19 +138,22 @@
 （经 gh-proxy 镜像，国内一般通）：
 
 ```sh
-curl -L -o /data/tailscale-start.sh https://gh-proxy.com/https://raw.githubusercontent.com/KudouShinnyan/router-tailscale/main/tailscale-start.sh && chmod +x /data/tailscale-start.sh && /data/tailscale-start.sh
+curl -L -o /tmp/tailscale-start.sh https://gh-proxy.com/https://raw.githubusercontent.com/KudouShinnyan/router-tailscale/main/tailscale-start.sh && chmod +x /tmp/tailscale-start.sh && /tmp/tailscale-start.sh
 ```
 
 镜像不通换直连（或把 `gh-proxy.com` 换其他镜像前缀如
 `mirror.ghproxy.com`）：
 
 ```sh
-curl -L -o /data/tailscale-start.sh https://raw.githubusercontent.com/KudouShinnyan/router-tailscale/main/tailscale-start.sh && chmod +x /data/tailscale-start.sh && /data/tailscale-start.sh
+curl -L -o /tmp/tailscale-start.sh https://raw.githubusercontent.com/KudouShinnyan/router-tailscale/main/tailscale-start.sh && chmod +x /tmp/tailscale-start.sh && /tmp/tailscale-start.sh
 ```
 
-也可以电脑下载脚本用 WinSCP 传到 `/data/` 再 `chmod +x` 手动跑。
-（闪存不够、`/data` 放不下的设备可以放 `/tmp`：先改脚本顶部
-`MODE="tmp"` 再跑，自启也按这个值；一般设备不用管这一条。）
+也可以电脑下载脚本用 WinSCP 传到 `/tmp/` 再 `chmod +x` 手动跑。
+跑起来后脚本自动复制自身到探测到的持久目录（如 `/data/tailscale-start.sh`），
+日志里会写位置；之后日常管理、开机自启都用持久目录那份路径
+（下面命令以 `/data` 为例，日志写的是哪就用哪）。
+（闪存不够、持久目录放不下二进制的设备：改持久目录那份脚本顶部
+`MODE="tmp"`，二进制放 RAM 重启重新下载；一般设备不用管这一条。）
 
 脚本下载对应架构包时先直连 GitHub，不通逐个换镜像
 （mirror.ghproxy.com、gh-proxy.com、ghfast.top、ghproxy.net），
