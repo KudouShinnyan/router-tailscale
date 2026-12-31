@@ -4,7 +4,7 @@
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1
 # 存放模式 MODE：data=闪存持久（默认）/ tmp=RAM 重启重新下载，手动与自启都按这行。
 # 脚本版本语义化、与二进制版本独立：MAJOR 不兼容 / MINOR 新功能 / PATCH 修 bug，改行为须递增。
-SCRIPT_VERSION="1.6.1"
+SCRIPT_VERSION="1.6.2"
 MODE="data"
 
 CMD="${1:-start}"
@@ -29,7 +29,7 @@ if [ "$CMD" = "start" ] && [ -z "${TAILSCALE_START_BG:-}" ] && [ -z "${TAILSCALE
     case "$0" in
         *tailscale-start.sh) SELF="$0" ;;
         *) SELF="/tmp/tailscale-start.sh"
-           for d in /data /etc/storage /jffs /opt; do
+           for d in /data /overlay /etc/storage /jffs /opt; do
                [ -x "$d/tailscale-start.sh" ] && { SELF="$d/tailscale-start.sh"; break; }
            done ;;
     esac
@@ -38,14 +38,27 @@ if [ "$CMD" = "start" ] && [ -z "${TAILSCALE_START_BG:-}" ] && [ -z "${TAILSCALE
 fi
 
 # 持久目录探测：按固件常见位置逐个试写，tmpfs/ramfs 不算持久，不拿不能用的目录。
-# 顺序：小米/OpenWrt /data、Padavan /etc/storage、梅林 /jffs、Entware /opt、外置 /mnt/*。
+# 顺序：小米/OpenWrt /data、OpenWrt /overlay（overlayfs 挂载点本身，fstype 是
+# jffs2/ubifs/overlay 不误杀，以试写为准）、Padavan /etc/storage、梅林 /jffs、
+# Entware /opt、外置 /mnt/*。
+# 空间门槛 8MB（脚本+二进制+状态预留）：可用空间不够跳下一个；df 查不到不误杀放行；
+# 已有安装的目录不查空间（装都装了，闪存紧也不能把现行安装探测没了）。
+persist_avail_kb() { # $1=目录，输出可用 KB；查不到输出空
+    df -kP "$1" 2>/dev/null | awk 'NR==2 && $4 ~ /^[0-9]+$/ {print $4; exit}' || true
+}
 probe_persist_dir() {
-    for d in /data /etc/storage /jffs /opt /mnt/sda1 /mnt/usb; do
+    for d in /data /overlay /etc/storage /jffs /opt /mnt/sda1 /mnt/usb; do
         [ -d "$d" ] || continue
         fstype=$(awk -v m="$d" '$2==m{print $3}' /proc/mounts 2>/dev/null | tail -n 1)
         case "$fstype" in tmpfs|ramfs) continue ;; esac
         probe="$d/.ruinyan-probe.$$"
-        if ( : > "$probe" ) 2>/dev/null; then rm -f "$probe"; echo "$d"; return 0; fi
+        ( : > "$probe" ) 2>/dev/null || continue
+        rm -f "$probe"
+        if [ ! -e "$d/tailscale-start.sh" ] && [ ! -d "$d/tailscale-bin" ] && [ ! -d "$d/tailscale" ]; then
+            avail=$(persist_avail_kb "$d")
+            [ -n "$avail" ] && [ "$avail" -lt 8192 ] && continue
+        fi
+        echo "$d"; return 0
     done
     return 1
 }
