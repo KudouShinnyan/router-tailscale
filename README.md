@@ -48,7 +48,7 @@
 
 ## 流程（实测跑通）
 
-### 1. 开 SSH 并固化
+### 1. 开 SSH
 
 按下面折叠里对应固件的流程开 SSH，拿到 root SSH 后后面的步骤通用。
 
@@ -61,7 +61,7 @@
 1. 电脑连路由器，下载 XMiR-Patcher（GitHub 搜 `openwrt-xiaomi/xmir-patcher`），Windows 运行 `run.bat`，macOS/Linux 运行 `./run.sh`（需 Python 3.8+）。
 2. IP 非默认 `192.168.31.1` 先选 `1 - Set IP-address` 改 IP。
 3. 选 `2 - Connect to device (install exploit)`，输入路由器后台管理密码，临时开启 SSH。
-4. 选 `6 - Install permanent SSH` 固化，重启后 SSH 还在；选 `0` 退出。
+4. 选 `0` 退出。固化（`6 - Install permanent SSH`）可选，装完再回来做也行，不固化重启后 SSH 可能没了要重开。
 5. 验证 `ssh root@192.168.31.1`，密码默认 `root`。WinSCP 选 SCP（dropbear 无 sftp-server）。
 </details>
 
@@ -101,25 +101,6 @@
 
 开 SSH 风险自担，不要把 22 端口映射到公网。
 </details>
-这类机型 `/etc` 重启常不持久
-（authorized_keys、主机密钥会被冲），公钥登录可用本脚本自带的
-SSH 自动恢复（可选，默认关，不装 RuiNyanRouter 也能用）：
-
-```sh
-/data/tailscale-start.sh ssh-persist status   # 查状态
-/data/tailscale-start.sh ssh-persist enable   # 开启（须确认）
-/data/tailscale-start.sh ssh-persist disable  # 关闭登记，备份保留
-```
-
-它把公钥与主机密钥备份到独立目录 `/data/router-ssh/`（600），
-开机经 UCI include `firewall.router_ssh` 恢复。与
-[RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter) 的
-`tools/router-ssh/` 是同一套目录与登记：装哪个都行、重复开启
-幂等不冲突，disable 摘的是同一登记（两边一起关）。
-装完请重启一次确认 SSH 还能连、主机密钥指纹没变。
-开 SSH 的风险自担。
-
-
 ### 2. curl 拉脚本并首次运行
 
 路由器自带 `wget` 不支持 https，用 `curl`。SSH 登录后整段跑
@@ -239,6 +220,28 @@ SSH 手动跑前台显示链接。脚本幂等、防重复（防火墙 reload/�
 
 没实测的档位按通用做法写，你的设备跑通了欢迎提 Issue/PR
 注明型号与固件版本，补进实测名单。
+
+#### 可选：SSH 密钥持久化（输密码就行，不必做）
+
+装完、跑稳后再考虑。平时输密码登录就够了；想免密公钥登录、又怕重启冲掉密钥，才开这个：
+
+这类机型 `/etc` 重启常不持久
+（authorized_keys、主机密钥会被冲），公钥登录可用本脚本自带的
+SSH 自动恢复（可选，默认关，不装 RuiNyanRouter 也能用）：
+
+```sh
+/data/tailscale-start.sh ssh-persist status   # 查状态
+/data/tailscale-start.sh ssh-persist enable   # 开启（须确认）
+/data/tailscale-start.sh ssh-persist disable  # 关闭登记，备份保留
+```
+
+它把公钥与主机密钥备份到独立目录 `/data/router-ssh/`（600），
+开机经 UCI include `firewall.router_ssh` 恢复。与
+[RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter) 的
+`tools/router-ssh/` 是同一套目录与登记：装哪个都行、重复开启
+幂等不冲突，disable 摘的是同一登记（两边一起关）。
+装完请重启一次确认 SSH 还能连、主机密钥指纹没变。
+开 SSH 的风险自担。
 
 ### 5. 日常管理（更新 / 选版 / 改名 / 持久化）
 
