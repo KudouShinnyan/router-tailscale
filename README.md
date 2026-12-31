@@ -431,3 +431,22 @@ Actions 每日查官方新版自动多架构编译发 Release。Docker 镜像
 第 2 节）。同理 busybox 可能没有 `sha256sum`，校验改用
 `openssl dgst -sha256 <文件>`，和 Release 附带 `.sha256` 对比。
 
+
+## Windows / macOS 精简版（Bot 机器用）
+
+Release 附带 Windows（amd64/arm64/i386/arm，`.exe`）与 macOS
+（amd64/arm64）精简版，资产名 `tailscale-small-windows-<架构>.exe`、
+`tailscale-small-darwin-<架构>`（无版本号，版本号在 Release 标题/Tag），
+各带 `.sha256`。给跑 RuiNyanBot 的电脑用：放 Bot 目录，
+userspace-networking + socks5 运行，不装服务、不用管理员/UAC：
+
+```powershell
+.\tailscale-small-windows-amd64.exe --tun=userspace-networking --socks5-server=127.0.0.1:1055 --state=data\tailscale-state\tailscaled.state
+```
+
+macOS 同理换 `tailscale-small-darwin-arm64`（先 `chmod +x`）。
+同一文件按文件名切换命令/守护进程（复制或软链接成 `tailscale` 是命令）。
+无 TUN 限制：本机其他程序不能直连 tailnet，只有走 socks5 代理的
+程序能通（如 Bot 的 SSH 经 socks5 连路由器）；exit node/子网路由
+这类 TUN 功能用不了。RuiNyanBot 菜单 `/路由器 Tailscale启动`
+会按系统自动拉对应版、校验 sha256、启动并给登录链接。
