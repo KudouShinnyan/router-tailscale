@@ -48,12 +48,12 @@
 
 ## 流程（实测跑通）
 
-### 1. 开 SSH
+### 1. 开 SSH 流程（小米 / Padavan / OpenWrt / 极路由 / K2P / 梅林 / 通用 Linux，点开看）
 
-按下面折叠里对应固件的流程开 SSH，拿到 root SSH 后后面的步骤通用。
+拿到 root SSH 后后面的步骤通用。
 
 <details>
-<summary><b>开 SSH 流程（小米 / Padavan / OpenWrt / 极路由 / K2P / 梅林 / 通用 Linux，点开看）</b></summary>
+<summary><b>各固件开法（点开看）</b></summary>
 
 <details>
 <summary>小米 AX3000T 原厂固件（XMiR-Patcher，实测）</summary>
