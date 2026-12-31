@@ -8,6 +8,12 @@
 想先试免费隧道的，看 [RuiNyanBot 的 wechat-exit 说明](https://github.com/KudouShinnyan/RuiNyanBot/blob/main/tools/wechat-exit/README.md)
 （WARP 等实测记录，扫码登录未测、不保证可行）。
 
+出口之外，同一套还能远程访问家里：广播并批准子网路由后，
+外地设备能按局域网 IP SSH 到家里电脑/WSL/NAS、打开它们的
+网页后台、用文件共享，不用给每台设备装 Tailscale；路由器
+本身也能经 tailnet IP 或局域网 IP SSH、管理页访问。
+完整流程见下面「[连接家里子网设备](#连接家里子网设备完整流程)」一节。
+
 ## 适用情况
 
 - 通用条件：路由器支持 SSH（能拿到 root SSH，不限原厂还是类 OpenWrt
@@ -399,8 +405,9 @@ Docker 版——认标签不认名字，显示「Docker 版已安装」不另装
 ## 连接家里子网设备（完整流程）
 
 路由器当出口之外，还能让 tailnet 设备访问家里局域网设备
-（电脑、WSL、NAS 等），不用给每台装 Tailscale。userspace 模式
-也支持子网路由，不用换完整版。
+（电脑、WSL、NAS 等）和路由器本身，不用给每台装 Tailscale。
+SSH、网页后台、文件共享等局域网里能用的服务，外地按同样的
+局域网 IP 访问。userspace 模式也支持子网路由，不用换完整版。
 
 ### 1. 广播子网路由并后台批准
 
@@ -458,7 +465,32 @@ sshd StrictModes 也拒绝）。属主与权限：家目录/`.ssh`/`authorized_k
   症状是 `ssh -v` 显示 dropbear、公钥一直被拒；先确认连的是谁，
   再查钥匙权限）。
 
-### 4. 端口转发场景（WSL 等）
+### 4. 访问路由器本身与其它服务
+
+- **路由器 SSH**：精简版裁掉了 Tailscale 自带的 SSH
+  （`tailscale ssh` 用不了），连的是路由器自己的 dropbear/OpenSSH，
+  账号密码/公钥与局域网里连时一样。子网路由批准后可直接
+  `ssh root@192.168.1.1`（换成自家路由器局域网 IP）；
+  服务监听全部地址时也能用路由器 tailnet IP
+  `ssh root@<路由器 tailnet IP>`，或 MagicDNS 设备名。
+  只绑局域网地址的服务用局域网 IP 那条路。
+- **路由器管理页**：浏览器打开 `http://192.168.1.1`
+  （或 tailnet IP）就是固件后台，和在家打开一样；
+  装了 [RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter)
+  的打开它监听的地址端口（如 `http://<路由器 tailnet IP>:18080`）。
+- **SSH 跳板**：目标设备 SSH 不想直接暴露给 tailnet 时，
+  经路由器跳一层：`ssh -J root@192.168.1.1 <用户>@<目标局域网 IP>`，
+  传文件同理 `scp -J root@192.168.1.1 <文件> <用户>@<目标局域网 IP>:<路径>`
+  （WinSCP 选 SCP，dropbear 无 sftp-server）。
+- **其它局域网服务**：NAS 网页后台、SMB/NFS 文件共享、
+  远程桌面/VNC、打印机等，子网路由批准后都按局域网 IP
+  直接访问，目标设备防火墙放行对应端口即可；
+  广播/组播发现（如自动搜打印机、投屏）过不了子网路由，
+  手动填 IP 连。
+- 访问范围由 Tailscale 后台批准的子网和 ACL 决定，
+  SSH 端口只经 tailnet 连，不要映射到公网。
+
+### 5. 端口转发场景（WSL 等）
 
 WSL 的 IP 在 NAT 后，局域网连不到时在 Windows 做端口转发
 （如外部 2222 转到 WSL 的 22）：
