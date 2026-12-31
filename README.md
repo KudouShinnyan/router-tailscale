@@ -19,7 +19,7 @@
 - 只有精简二合一单文件 `tailscale-small`（约 4.3MB）：官方源码
   用 `ts_include_cli` 合并命令与守护进程，`ts_omit_*` 裁掉用不上的功能
   （只留出口节点、用户态网络、NAT 穿透、DNS 等必需项），
-  `-trimpath -ldflags="-s -w"` 后 UPX `--best --lzma`（见 `build.sh`）。
+  `-trimpath -ldflags="-s -w"` 后 UPX `--best --lzma`（见 [`build.sh`](build.sh)）。
   同一文件按文件名切换：软链接叫 `tailscale` 是命令、其他名字是守护进程。
   裁剪版只做出口节点：SSH、Serve/Funnel、Taildrop、TUN/OS 路由等都没有。
   GitHub Actions 每天查官方最新版，比已发布的新就自动编译发 Release
@@ -273,7 +273,7 @@ SSH 自动恢复（可选，默认关，不装 RuiNyanRouter 也能用）：
 它把公钥与主机密钥备份到独立目录 `/data/router-ssh/`（600），
 开机经 UCI include `firewall.router_ssh` 恢复。与
 [RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter) 的
-`tools/router-ssh/` 是同一套目录与登记：装哪个都行、重复开启
+[`tools/router-ssh/`](https://github.com/KudouShinnyan/RuiNyanRouter/tree/main/tools/router-ssh) 是同一套目录与登记：装哪个都行、重复开启
 幂等不冲突，disable 摘的是同一登记（两边一起关）。
 装完请重启一次确认 SSH 还能连、主机密钥指纹没变。
 
