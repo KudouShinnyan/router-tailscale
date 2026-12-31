@@ -58,7 +58,7 @@
 <details>
 <summary>小米 AX3000T 原厂固件（XMiR-Patcher，实测）</summary>
 
-1. 电脑连路由器，下载 XMiR-Patcher（GitHub 搜 `openwrt-xiaomi/xmir-patcher`），Windows 运行 `run.bat`，macOS/Linux 运行 `./run.sh`（需 Python 3.8+）。
+1. 电脑连路由器，下载 XMiR-Patcher（[openwrt-xiaomi/xmir-patcher](https://github.com/openwrt-xiaomi/xmir-patcher)），Windows 运行 `run.bat`，macOS/Linux 运行 `./run.sh`（需 Python 3.8+）。
 2. IP 非默认 `192.168.31.1` 先选 `1 - Set IP-address` 改 IP。
 3. 选 `2 - Connect to device (install exploit)`，输入路由器后台管理密码，临时开启 SSH。
 4. 选 `0` 退出。固化（`6 - Install permanent SSH`）可选，装完再回来做也行，不固化重启后 SSH 可能没了要重开。
@@ -86,7 +86,7 @@
 <details>
 <summary>极路由（HiWiFi，如极路由2 HC5761）</summary>
 
-1. 原厂固件 SSH 默认关，用社区工具 hiwifi-ssh-launcher（GitHub 搜 `imcdd/hiwifi-ssh-launcher`）在局域网电脑运行，按提示填路由器 IP（默认 `192.168.199.1`）回车临时打开 22 端口。固件太旧开不了时先升级官方固件到 1.4.x 再试。
+1. 原厂固件 SSH 默认关，用社区工具 hiwifi-ssh-launcher（[imcdd/hiwifi-ssh-launcher](https://github.com/imcdd/hiwifi-ssh-launcher)）在局域网电脑运行，按提示填路由器 IP（默认 `192.168.199.1`）回车临时打开 22 端口。固件太旧开不了时先升级官方固件到 1.4.x 再试。
 2. 打开后有时间限制（约 5 分钟自动关），马上连接：`ssh root@192.168.199.1`，密码为后台管理密码。老 dropbear 算法兼容参数：`ssh -oKexAlgorithms=+diffie-hellman-group14-sha1 -oHostKeyAlgorithms=+ssh-rsa -oPubkeyAcceptedAlgorithms=+ssh-rsa root@192.168.199.1`。
 3. 要长期用：连上后往 `/etc/rc.local` 加一行 `/usr/sbin/dropbear -P /var/run/dropbear.1.pid -p 1022`，重启后用 1022 端口连；或刷 OpenWrt/Padavan 后按上面对应流程。
 </details>
@@ -487,7 +487,7 @@ sh /data/tailscale-start.sh uninstall --with-state --confirm-delete-state
 ## 说明
 
 `tailscale-small` 由官方 Tailscale 源码（BSD-3-Clause）裁剪编译，
-上游：https://github.com/tailscale/tailscale 。本仓库脚本与文档供自用参考。
+上游：[tailscale/tailscale](https://github.com/tailscale/tailscale)。本仓库脚本与文档供自用参考。
 
 ## 多架构与功能开关
 
