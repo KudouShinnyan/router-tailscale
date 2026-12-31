@@ -334,7 +334,7 @@ SSH 自动恢复（可选，默认关，不装 RuiNyanRouter 也能用）：
 （mips 没有对应 Docker 平台，继续用上面的路由器流程）。
 用户态网络，不需要 `--privileged` / `--cap-add=NET_ADMIN`。
 
-一条命令起（公开镜像，免登录拉）：
+一条命令起（公开镜像，免登录拉）。优先官方 GHCR：
 
 ```sh
 docker run -d --name router-tailscale --restart unless-stopped \
@@ -342,6 +342,18 @@ docker run -d --name router-tailscale --restart unless-stopped \
   ghcr.io/kudoushinnyan/router-tailscale:latest
 docker logs -f router-tailscale
 ```
+
+GHCR 拉不动时换南京大学镜像站（非 GitHub 官方，稳定性不保证），
+其余不变：
+
+```sh
+docker run -d --name router-tailscale --restart unless-stopped \
+  -v router-tailscale-data:/data \
+  ghcr.nju.edu.cn/kudoushinnyan/router-tailscale:latest
+docker logs -f router-tailscale
+```
+
+用 compose 时同样只换 `image:` 的域名。
 
 首次运行日志里有授权链接，打开批准这台设备加入 tailnet；
 再到 Tailscale 后台 Machines 页给它 Edit exit node 批准出口节点
@@ -374,11 +386,7 @@ tag，如 `ghcr.io/kudoushinnyan/router-tailscale:v1.106.7`，可用版本在
 仓库右侧栏 Packages 页看。卸载：删容器即可，volume 默认保留，
 连登录状态一起删再删 volume。
 镜像由 GitHub Actions 在 Docker 相关文件变更、每天巡检到 Release
-新版时自动构建推送 GHCR。GHCR 拉不动时可换南京大学镜像站兜底
-（非 GitHub 官方，稳定性不保证）：把镜像地址的 `ghcr.io` 换成
-`ghcr.nju.edu.cn`，如
-`docker pull ghcr.nju.edu.cn/kudoushinnyan/router-tailscale:latest`；
-compose 里同样只换 `image:` 的域名。
+新版时自动构建推送 GHCR。
 
 镜像与 compose 示例都带自有标签 `ruinyan.managed=true`：
 [RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter)
