@@ -374,7 +374,11 @@ tag，如 `ghcr.io/kudoushinnyan/router-tailscale:v1.106.7`，可用版本在
 仓库右侧栏 Packages 页看。卸载：删容器即可，volume 默认保留，
 连登录状态一起删再删 volume。
 镜像由 GitHub Actions 在 Docker 相关文件变更、每天巡检到 Release
-新版时自动构建推送 GHCR。
+新版时自动构建推送 GHCR。GHCR 拉不动时可换南京大学镜像站兜底
+（非 GitHub 官方，稳定性不保证）：把镜像地址的 `ghcr.io` 换成
+`ghcr.nju.edu.cn`，如
+`docker pull ghcr.nju.edu.cn/kudoushinnyan/router-tailscale:latest`；
+compose 里同样只换 `image:` 的域名。
 
 镜像与 compose 示例都带自有标签 `ruinyan.managed=true`：
 [RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter)
