@@ -4,12 +4,12 @@
 # 调试强制前台：TAILSCALE_START_FOREGROUND=1
 # 存放模式 MODE：data=闪存持久（默认）/ tmp=RAM 重启重新下载，手动与自启都按这行。
 # 脚本版本语义化、与二进制版本独立：MAJOR 不兼容 / MINOR 新功能 / PATCH 修 bug，改行为须递增。
-SCRIPT_VERSION="1.3.3"
+SCRIPT_VERSION="1.4.0"
 MODE="data"
 
 CMD="${1:-start}"
 case "$CMD" in
-    start|install|update|check-update|versions|rename|status|stop|restart|uninstall|self-update|detect|persist|help|-h|--help) ;;
+    start|install|update|check-update|versions|rename|status|stop|restart|uninstall|self-update|detect|persist|ssh-persist|help|-h|--help) ;;
     *) echo "unknown command: $CMD" >&2; echo "run: $0 help" >&2; exit 2 ;;
 esac
 [ $# -gt 0 ] && shift
@@ -87,6 +87,10 @@ usage() {
   detect [--json]         检测本机适合哪档持久化（UCI/钩子/systemd/不持久）
   persist [--method X]    配开机自启（可选方案+推荐，配前验稳防重启循环）
   persist status|remove   查/撤销开机自启
+  ssh-persist [status]    查 SSH 自动恢复状态（默认关，不装 RuiNyanRouter 也能用）
+  ssh-persist enable      开启：备份公钥/主机密钥到 /data/router-ssh/ 并登记开机恢复（须确认）
+  ssh-persist disable     关闭：撤销开机恢复登记（备份保留，须确认）
+  ssh-persist restore [--dry-run]  立即恢复一次（--dry-run 只看不动）
   self-update [--check]   更新脚本自身（--check 只查不换）
   stop / restart          停 / 重启
   uninstall [--keep-config]  卸载：停服务、撤销自启、删二进制与脚本；默认保留登录状态/配置，重装免授权
@@ -895,9 +899,9 @@ cmd_uninstall() {
         */tailscale-start.sh|tailscale-start.sh) rm -f "$0" "$0.bak" "$0.bak-old" "$0.bak-pre-1.3.1" ;;
     esac
     if [ "$with_state" = "1" ]; then
-        echo "已卸干净：服务、自启、二进制、脚本、登录状态/配置都删了。"
+        echo "已卸干净：服务、自启、二进制、脚本、登录状态/配置都删了。SSH 自动恢复（$SSH_PERSIST_DIR）不动，防锁门。"
     else
-        echo "已卸载：服务、自启、二进制、脚本已删；登录状态/配置保留在 $STATE_DIR，重装免重新授权。"
+        echo "已卸载：服务、自启、二进制、脚本已删；登录状态/配置保留在 $STATE_DIR，重装免重新授权。SSH 自动恢复（$SSH_PERSIST_DIR）不动。"
     fi
 }
 
@@ -1145,6 +1149,151 @@ cmd_persist() {
     fi
 }
 
+# ---- SSH 自动恢复（可选，默认关）：/etc 重启不持久的机型，开机把
+# authorized_keys 与主机密钥从独立目录恢复回去。目录与 UCI 登记与
+# RuiNyanRouter 的 tools/router-ssh 完全同一套（/data/router-ssh/ +
+# firewall.router_ssh），两边装哪个都行、重复 enable 幂等、不冲突；
+# disable 摘的是同一登记，装了 RuiNyanRouter 的注意这点。 ----
+SSH_PERSIST_DIR="${ROUTER_SSH_DIR:-/data/router-ssh}"
+SSH_AUTH_TARGET="${SSH_AUTHORIZED_KEYS_TARGET:-/etc/dropbear/authorized_keys}"
+SSH_HOSTKEY_DIR="${SSH_HOSTKEY_TARGET_DIR:-/etc/dropbear}"
+SSH_OPENSSH_DIR="${SSH_OPENSSH_HOSTKEY_DIR:-/etc/ssh}"
+
+ssh_persist_write_restore() {
+    mkdir -p "$SSH_PERSIST_DIR" || return 1
+    cat > "$SSH_PERSIST_DIR/restore-ssh.sh" <<'RESTORE_EOF'
+#!/bin/sh
+# SSH 自动恢复：开机把公钥与主机密钥从 /data/router-ssh/ 恢复回去。
+# 与 RuiNyanRouter tools/router-ssh 同一套目录/登记，可互换。
+# --dry-run 只打印将恢复什么，不建目录、不复制、不改权限。
+set -u
+DIR="${ROUTER_SSH_DIR:-/data/router-ssh}"
+AUTH_TARGET="${SSH_AUTHORIZED_KEYS_TARGET:-/etc/dropbear/authorized_keys}"
+HOSTKEY_TARGET_DIR="${SSH_HOSTKEY_TARGET_DIR:-/etc/dropbear}"
+OPENSSH_TARGET_DIR="${SSH_OPENSSH_HOSTKEY_DIR:-/etc/ssh}"
+DRY=0
+for a in "$@"; do
+    case "$a" in
+        --dry-run) DRY=1 ;;
+        *) echo "用法: restore-ssh.sh [--dry-run]" >&2; exit 2 ;;
+    esac
+done
+run() {
+    if [ "$DRY" = "1" ]; then echo "[dry-run] $*"; else "$@"; fi
+}
+run mkdir -p "$(dirname "$AUTH_TARGET")" "$HOSTKEY_TARGET_DIR"
+if [ -f "$DIR/authorized_keys" ]; then
+    if run cp "$DIR/authorized_keys" "$AUTH_TARGET" && run chmod 600 "$AUTH_TARGET"; then
+        [ "$DRY" = "1" ] && echo "[dry-run] would restore authorized_keys: $DIR/authorized_keys -> $AUTH_TARGET" \
+            || echo "router-ssh: authorized_keys restored"
+    fi
+else
+    echo "router-ssh: no authorized_keys backup in $DIR" >&2
+fi
+for k in "$DIR"/dropbear_*_host_key; do
+    [ -f "$k" ] || continue
+    if run cp "$k" "$HOSTKEY_TARGET_DIR/$(basename "$k")" && \
+        run chmod 600 "$HOSTKEY_TARGET_DIR/$(basename "$k")"; then
+        [ "$DRY" = "1" ] && echo "[dry-run] would restore host key: $k -> $HOSTKEY_TARGET_DIR/$(basename "$k")" \
+            || echo "router-ssh: host key restored: $(basename "$k")"
+    fi
+done
+for k in "$DIR"/ssh_host_*_key; do
+    [ -f "$k" ] || continue
+    run mkdir -p "$OPENSSH_TARGET_DIR"
+    if run cp "$k" "$OPENSSH_TARGET_DIR/$(basename "$k")" && \
+        run chmod 600 "$OPENSSH_TARGET_DIR/$(basename "$k")"; then
+        [ "$DRY" = "1" ] && echo "[dry-run] would restore host key: $k -> $OPENSSH_TARGET_DIR/$(basename "$k")" \
+            || echo "router-ssh: host key restored: $(basename "$k")"
+    fi
+done
+exit 0
+RESTORE_EOF
+    chmod 600 "$SSH_PERSIST_DIR/restore-ssh.sh"
+}
+
+ssh_persist_registered() {
+    command -v uci >/dev/null 2>&1 || return 1
+    [ "$(uci -q get firewall.router_ssh.path 2>/dev/null)" = "$SSH_PERSIST_DIR/restore-ssh.sh" ] \
+        && [ "$(uci -q get firewall.router_ssh.enabled 2>/dev/null)" = "1" ]
+}
+
+cmd_ssh_persist() {
+    sub="${1:-status}"; [ $# -gt 0 ] && shift
+    case "$sub" in
+        status)
+            echo "SSH 自动恢复目录: $SSH_PERSIST_DIR"
+            if [ -f "$SSH_PERSIST_DIR/authorized_keys" ]; then echo "公钥备份: 有"; else echo "公钥备份: 无"; fi
+            hk=0
+            for k in "$SSH_PERSIST_DIR"/dropbear_*_host_key "$SSH_PERSIST_DIR"/ssh_host_*_key; do
+                [ -f "$k" ] && hk=$((hk + 1))
+            done
+            echo "主机密钥备份: $hk 个"
+            if ssh_persist_registered; then
+                echo "开机恢复: 已登记（UCI firewall.router_ssh）"
+            elif command -v uci >/dev/null 2>&1; then
+                echo "开机恢复: 未登记（默认关，ssh-persist enable 开启）"
+            else
+                echo "开机恢复: 本机无 UCI，需把 $SSH_PERSIST_DIR/restore-ssh.sh 加到开机钩子"
+            fi
+            ;;
+        enable)
+            if [ ! -f "$SSH_AUTH_TARGET" ] && [ ! -f "$SSH_PERSIST_DIR/authorized_keys" ]; then
+                echo "没找到 $SSH_AUTH_TARGET：先把公钥放进去、确认能公钥登录再 enable。" >&2
+                return 1
+            fi
+            echo "将备份公钥与主机密钥到 $SSH_PERSIST_DIR（600），并登记开机恢复。"
+            echo "与 RuiNyanRouter 同一套目录/登记，重复开启幂等、不冲突。"
+            confirm "确认开启 SSH 自动恢复？" || { echo "已取消，未改动。"; return 1; }
+            mkdir -p "$SSH_PERSIST_DIR" || return 1
+            chmod 700 "$SSH_PERSIST_DIR" 2>/dev/null
+            if [ -f "$SSH_AUTH_TARGET" ]; then
+                cp "$SSH_AUTH_TARGET" "$SSH_PERSIST_DIR/authorized_keys" \
+                    && chmod 600 "$SSH_PERSIST_DIR/authorized_keys" \
+                    && echo "已备份公钥: $SSH_AUTH_TARGET -> $SSH_PERSIST_DIR/authorized_keys"
+            fi
+            for k in "$SSH_HOSTKEY_DIR"/dropbear_*_host_key "$SSH_OPENSSH_DIR"/ssh_host_*_key; do
+                [ -f "$k" ] || continue
+                cp "$k" "$SSH_PERSIST_DIR/$(basename "$k")" \
+                    && chmod 600 "$SSH_PERSIST_DIR/$(basename "$k")" \
+                    && echo "已备份主机密钥: $(basename "$k")"
+            done
+            ssh_persist_write_restore || return 1
+            if command -v uci >/dev/null 2>&1; then
+                uci set firewall.router_ssh=include \
+                    && uci set firewall.router_ssh.path="$SSH_PERSIST_DIR/restore-ssh.sh" \
+                    && uci set firewall.router_ssh.enabled=1 \
+                    && uci commit firewall \
+                    && echo "已登记 UCI include firewall.router_ssh 开机恢复。"
+            else
+                echo "本机没有 uci：请把 $SSH_PERSIST_DIR/restore-ssh.sh 加到你的开机钩子。"
+            fi
+            echo "装完请重启一次确认：SSH 还能连、主机密钥指纹没变。"
+            ;;
+        disable)
+            echo "将撤销开机恢复登记（UCI firewall.router_ssh），备份文件保留在 $SSH_PERSIST_DIR。"
+            echo "注意：与 RuiNyanRouter 同一登记，关这里等于两边一起关。"
+            confirm "确认关闭 SSH 自动恢复？" || { echo "已取消，未改动。"; return 1; }
+            if command -v uci >/dev/null 2>&1 && uci -q get firewall.router_ssh >/dev/null 2>&1; then
+                uci delete firewall.router_ssh && uci commit firewall \
+                    && echo "已撤销开机恢复登记。备份保留，重新 enable 即可恢复。"
+            else
+                echo "本来就没登记，未改动。"
+            fi
+            ;;
+        restore)
+            if [ -f "$SSH_PERSIST_DIR/restore-ssh.sh" ]; then
+                sh "$SSH_PERSIST_DIR/restore-ssh.sh" "$@"
+            else
+                echo "还没 enable 过（无 $SSH_PERSIST_DIR/restore-ssh.sh），先 ssh-persist enable。" >&2
+                return 1
+            fi
+            ;;
+        *) echo "用法: $0 ssh-persist [status|enable|disable|restore [--dry-run]]" >&2; return 2 ;;
+    esac
+}
+
+
 cmd_detect() {
     has_uci=0; command -v uci >/dev/null 2>&1 && has_uci=1
     has_systemd=0
@@ -1181,6 +1330,7 @@ case "$CMD" in
     help|-h|--help) usage ;;
     detect) cmd_detect "${1:-}" ;;
     persist) acquire_lock; cmd_persist "$@" ;;
+    ssh-persist) acquire_lock; cmd_ssh_persist "$@" ;;
     versions) cmd_versions "${1:-}" ;;
     check-update) cmd_check_update "${1:-}" ;;
     status) cmd_status "${1:-}" ;;

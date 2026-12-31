@@ -62,9 +62,22 @@
 不刷机、不影响原厂功能（实测机米家照常）；只是多一个 root SSH，
 不要把 22 端口映射到公网。其他设备按各自开 SSH 的方法来（原厂固件不一定都能开），
 拿到 root SSH 后后面的步骤通用。这类机型 `/etc` 重启常不持久
-（authorized_keys、主机密钥会被冲），公钥登录配
+（authorized_keys、主机密钥会被冲），公钥登录可用本脚本自带的
+SSH 自动恢复（可选，默认关，不装 RuiNyanRouter 也能用）：
+
+```sh
+/data/tailscale-start.sh ssh-persist status   # 查状态
+/data/tailscale-start.sh ssh-persist enable   # 开启（须确认）
+/data/tailscale-start.sh ssh-persist disable  # 关闭登记，备份保留
+```
+
+它把公钥与主机密钥备份到独立目录 `/data/router-ssh/`（600），
+开机经 UCI include `firewall.router_ssh` 恢复。与
 [RuiNyanRouter](https://github.com/KudouShinnyan/RuiNyanRouter) 的
-`tools/router-ssh/` 开机恢复。开 SSH 的风险自担。
+`tools/router-ssh/` 是同一套目录与登记：装哪个都行、重复开启
+幂等不冲突，disable 摘的是同一登记（两边一起关）。
+装完请重启一次确认 SSH 还能连、主机密钥指纹没变。
+开 SSH 的风险自担。
 
 ### 2. curl 拉脚本并首次运行
 
